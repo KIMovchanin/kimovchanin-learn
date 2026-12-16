@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a0c">
+  <title>Панель учителя</title>
+  <link rel="icon" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/teacher.css">
+  <script type="module" src="/teacher.js"></script>
+</head>
+<body data-page="admin">
+  <div class="scene" aria-hidden="true"><div class="glass"></div></div>
+  <main>
+    <section class="console">
+      <header class="line">
+        <h1>Панель учителя</h1>
+        <div class="actions">
+          <a href="/" class="btn subtle" target="_blank" rel="noopener">Как ученик</a>
+          <button class="btn primary" id="connect">Подключить класс</button>
+        </div>
+      </header>
+      <nav id="grades" aria-label="Класс"></nav>
+      <div class="tile admin-panel">
+        <nav id="sections" aria-label="Разделы"></nav>
+        <div id="content"><noscript>Включите JavaScript.</noscript></div>
+      </div>
+      <div class="line foot">
+        <button id="backup">Сохранить копию базы</button>
+        <span id="connection" role="status"></span>
+      </div>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

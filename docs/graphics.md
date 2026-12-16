@@ -1,0 +1,9 @@
+# Графика
+
+Фон `web/assets/glass.webp` создан встроенным инструментом ImageGen для этого проекта. Исходное изображение преобразовано в WebP с качеством 89. Прямоугольные пиксели, цифры, пиктограммы и красные оценки рисуются средствами SVG и CSS. Шрифт [Golos Text](https://fontsource.org/fonts/golos-text/about) поставляется локально с [лицензией OFL](../web/assets/OFL.txt).
+
+## Запрос для фона
+
+```text
+Use case: stylized-concept. A high-end art-directed abstract 3D backdrop for an experimental design website. A wide 16:10 black landscape image. The center is left completely EMPTY solid near-black #090a0b for typography to be added later. ONLY two dramatically oversized sculptural shapes are cropped hard by diagonally opposite corners. At the BOTTOM LEFT EDGE, a huge continuous thick transparent liquid glass tube curls like an expressive, loose, asymmetric handwritten loop knot, twisting over itself once, entering from below the frame and leaving through the left border; sharp electric acid lime green light caught INSIDE the clear crystal along its curved edges. At the TOP RIGHT EDGE, another smooth sculptural transparent glass ribbon with rounded inflated cross-section twists into a flowing loop out of frame, lit with hot neon pink. Make these imposing, large closeups extending about 30 percent of the image width inward at each edge, with clean uncluttered silhouettes, asymmetrical, different angles. Center 55% remains pure black. Exquisite photoreal macro caustics, silver-white fine specular reflections, optical refraction with restrained iridescent chromatic dispersion, rich deep blacks, mostly CLEAR glass, futuristic luxury digital art, precision ray-traced. Solid charcoal-black negative space, NO floor or horizon, no gray backdrop, no texture in the black. No dots, no stars, no confetti, no objects in the middle, no fog, no typography, no lettering, no logos, no interface, no watermark.
+```
