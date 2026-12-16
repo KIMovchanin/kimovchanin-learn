@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testSchool(t *testing.T) (*school, string) {
@@ -96,11 +97,15 @@ func TestStudentBoundary(t *testing.T) {
 	s, id := testSchool(t)
 	_, network, _ := net.ParseCIDR("192.168.1.0/24")
 	h := s.handler(false, "192.168.1.2:8080", network)
+	token := ""
 	run := func(method, path, origin, ip string, want int) string {
 		t.Helper()
 		r := httptest.NewRequest(method, "http://192.168.1.2:8080"+path, strings.NewReader("{}"))
 		r.RemoteAddr = ip + ":3456"
 		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
@@ -113,6 +118,11 @@ func TestStudentBoundary(t *testing.T) {
 	}
 	ip := "192.168.1.3"
 	path := "/api/students/" + id + "/works/demo"
+	run("GET", path, "", ip, 401)
+	run("PUT", path, "", ip, 401)
+	token = s.access.create("someone-else", time.Now())
+	run("GET", path, "", ip, 401)
+	token = s.access.create(id, time.Now())
 	b := run("GET", path, "", ip, 200)
 	if !json.Valid([]byte(b)) || strings.Contains(b, "123.5") || strings.Contains(b, "secret") || strings.Contains(b, `"answer":`) {
 		t.Fatal("exposed the key or invalid JSON")
@@ -122,7 +132,7 @@ func TestStudentBoundary(t *testing.T) {
 	}
 	run("GET", path, "", "192.168.2.1", 403)
 	run("PUT", path, "https://external.example", ip, 403)
-	if err := s.setSubjects(9, []string{"cs"}, ""); err != nil {
+	if err := s.putSubject(9, "physics", subjectInput{ID: "physics", Name: "Физика", Enabled: false}); err != nil {
 		t.Fatal(err)
 	}
 	run("GET", path, "", ip, 404)

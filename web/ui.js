@@ -1,9 +1,12 @@
+import './motion.js'
+
 export const $ = (selector, scope = document) => scope.querySelector(selector)
 export const $$ = (selector, scope = document) => [...scope.querySelectorAll(selector)]
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[c])
-export const levels = ['', 'Супер просто', 'Легко', 'Средне', 'Сложно', 'Супер сложно', 'По возрастанию']
+export const levels = ['', 'Супер просто', 'Легко', 'Средне', 'Сложно', 'Супер сложно']
+export const difficulty = work => levels[work.mode] ? ' · '+levels[work.mode] : ''
 export const classes = []
 export const classLabel = n => classes.find(c=>c.id===n)?.name ?? String(n)
 export function gradeText(n) {
@@ -20,17 +23,34 @@ export const countTasks = n => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'за
   : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'задачи' : 'задач')
 export const dateText = t => new Date(t).toLocaleString('ru-RU', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})
 
+let session = ''
+export async function login(path, credentials) {
+  const result=await request(path+'/login','POST',credentials)
+  session=result.token
+}
+export function logout() {
+  if(!session)return
+  request('logout','POST',{}).catch(()=>{})
+  session=''
+}
 export async function request(path, method = 'GET', body) {
+  const key=session
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 12000)
   try {
-    const options = {method, signal: controller.signal, cache: 'no-store'}
+    const options = {method, signal: controller.signal, cache: 'no-store', headers:{}}
+    if(key)options.headers.Authorization='Bearer '+key
     if (body !== undefined) {
       options.body = JSON.stringify(body)
-      options.headers = {'Content-Type': 'application/json'}
+      options.headers['Content-Type']='application/json'
       options.keepalive = options.body.length < 18000
     }
     const response = await fetch('/api/' + path, options)
+    if(response.status===401 && key && session===key && !path.endsWith('/login')) {
+      session=''
+      window.dispatchEvent(new Event('expired'))
+    }
+    if(response.ok && response.headers.get('Content-Type')==='image/png')return response.blob()
     const data = await response.json().catch(() => null)
     if (!response.ok || data === null) {
       const error = new Error(data?.error || 'Сервер не принял запрос')
@@ -52,6 +72,11 @@ const paths = {
   save: 'M6 3h10l5 5v13H3V3h3m2 0v6h8V3M7 21v-7h10v7',
   edit:'m4 16 12-12 4 4-12 12H4zM14 6l4 4',
   archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
+  eye:'M2 12Q12 -4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  hide:'M3 3l18 18M9 5q7-2 13 7l-3 4M5 8l-3 4q6 9 14 7M9 10q-2 6 5 5',
+  image:'M3 3h18v18H3zM3 17l6-6 6 6 3-3 3 3M17 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   plus:'M4 12h16M12 4v16', retry:'M4 12a8 8 0 1 1 2 5M4 5v7h7',
   qr:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4h-4m-3-2v2m7-7v1',
   download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5', upload:'M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5',
@@ -122,6 +147,7 @@ export function modal(title, content) {
 export function confirmBox(title, text, action, onConfirm) {
   const el=modal(title,`<p>${esc(text)}</p>
     <div class="actions"><button class="btn subtle cancel">Отмена</button><button class="btn primary confirm">${esc(action)}</button></div>`)
+  if(action.startsWith('Удалить'))$('.confirm',el).classList.add('danger')
   $('.cancel',el).onclick=()=>el.close()
   $('.confirm',el).onclick=async e=>{
     const button=e.currentTarget

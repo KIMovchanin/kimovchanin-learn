@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -18,12 +17,17 @@ import (
 
 //go:embed schema.sql
 var schema string
+
+//go:embed upgrade.sql
+var upgrade string
+
 var errNoRows = sql.ErrNoRows
 
 type school struct {
 	db       *sql.DB
 	dir      string
 	networks connections
+	access   access
 }
 type Student struct {
 	ID       string `json:"id"`
@@ -132,15 +136,19 @@ func (s *school) migrate() error {
 	case 0:
 		script = schema + initialSubjects
 	case 1:
-		if _, err := s.backup(); err != nil {
-			return fmt.Errorf("резервная копия перед обновлением — %w", err)
-		}
 		script = oldTables + schema + moveData
 	case 2:
+	case 3:
 		return nil
 	default:
 		return fmt.Errorf("версия базы %d новее программы", version)
 	}
+	if version != 0 {
+		if _, err := s.backup(); err != nil {
+			return fmt.Errorf("резервная копия перед обновлением — %w", err)
+		}
+	}
+	script += "\n" + upgrade
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -218,53 +226,36 @@ func (s *school) editStudent(grade int, id, name string, archived bool) error {
 	return nil
 }
 
-func (s *school) setSubjects(grade int, ids []string, add string) error {
-	tx, err := s.db.Begin()
+type subjectInput struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}
+
+func (s *school) putSubject(grade int, prev string, v subjectInput) error {
+	v.Name = normalize(v.Name)
+	v.ID = strings.TrimSpace(v.ID)
+	if !label(v.Name, 60) || !identifier.MatchString(v.ID) {
+		return invalid("Проверьте название (до 60 знаков) и код предмета (латиница, цифры, дефис и подчёркивание, до 64 знаков).")
+	}
+	var res sql.Result
+	var err error
+	if prev == "" {
+		res, err = s.db.Exec("INSERT OR IGNORE INTO subjects(grade,id,name) VALUES(?,?,?)", grade, v.ID, v.Name)
+	} else {
+		res, err = s.db.Exec("UPDATE OR IGNORE subjects SET id=?,name=?,enabled=? WHERE grade=? AND id=?", v.ID, v.Name, v.Enabled, grade, prev)
+	}
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	add = normalize(add)
-	if add != "" {
-		if !label(add, 60) {
-			return invalid("Название предмета длиннее 60 символов")
-		}
-		var id string
-		err = tx.QueryRow("SELECT id FROM subjects WHERE name=?", add).Scan(&id)
-		if errors.Is(err, errNoRows) {
-			id = rand.Text()
-			if _, err = tx.Exec("INSERT INTO subjects(id,name) VALUES(?,?)", id, add); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
-		ids = append(ids, id)
+	if n, _ := res.RowsAffected(); n == 0 {
+		return conflict("Название или код уже заняты в этом классе, либо предмет удалён.")
 	}
-	if _, err = tx.Exec("DELETE FROM class_subjects WHERE grade=?", grade); err != nil {
-		return err
-	}
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		result, err := tx.Exec("INSERT INTO class_subjects(grade,subject) SELECT ?,id FROM subjects WHERE id=?", grade, id)
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return invalid("Неизвестный предмет")
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *school) subjects(grade int, admin bool) ([]Subject, error) {
-	rows, err := s.db.Query(`SELECT s.id,s.name,c.grade IS NOT NULL FROM subjects s
- LEFT JOIN class_subjects c ON c.subject=s.id AND c.grade=?
- WHERE ? OR c.grade IS NOT NULL ORDER BY s.rowid`, grade, admin)
+	rows, err := s.db.Query("SELECT id,name,enabled FROM subjects WHERE grade=? AND (? OR enabled=1) ORDER BY rowid", grade, admin)
 	if err != nil {
 		return nil, err
 	}
@@ -282,9 +273,8 @@ func (s *school) subjects(grade int, admin bool) ([]Subject, error) {
 
 func (s *school) works(grade int, student string) ([]Work, error) {
 	rows, err := s.db.Query(`SELECT w.id,w.subject,w.title,w.total,w.mode,w.published FROM works w
- LEFT JOIN class_subjects c ON c.subject=w.subject AND c.grade=w.grade
- WHERE w.grade=? AND (?='' OR (c.grade IS NOT NULL AND (w.published OR EXISTS
- (SELECT 1 FROM attempts WHERE work=w.id AND student=? AND submitted IS NOT NULL)))) ORDER BY w.rowid DESC`, grade, student, student)
+ JOIN subjects c ON c.id=w.subject AND c.grade=w.grade
+ WHERE w.grade=? AND (?='' OR c.enabled=1) ORDER BY w.rowid DESC`, grade, student)
 	if err != nil {
 		return nil, err
 	}
@@ -303,8 +293,8 @@ func (s *school) works(grade int, student string) ([]Work, error) {
 func (s *school) progress(grade int, student string) ([]Progress, error) {
 	rows, err := s.db.Query(`SELECT a.student,work,position,revision,filled,coalesce(submitted,''),coalesce(correct,0),coalesce(mark,0)
  FROM attempts a JOIN works w ON a.work=w.id
- LEFT JOIN class_subjects c ON w.grade=c.grade AND c.subject=w.subject
- WHERE w.grade=? AND (?='' OR (a.student=? AND c.grade IS NOT NULL AND (w.published OR a.submitted IS NOT NULL)))`, grade, student, student)
+ JOIN subjects c ON w.grade=c.grade AND c.id=w.subject
+ WHERE w.grade=? AND (?='' OR (a.student=? AND c.enabled=1))`, grade, student, student)
 	if err != nil {
 		return nil, err
 	}
@@ -331,9 +321,9 @@ func readAttempt(db queryer, student, work string, admin bool) (Assignment, atte
 	err := db.QueryRow(`SELECT w.content,coalesce(a.answers,'[]'),coalesce(a.position,0),coalesce(a.revision,0),
  coalesce(a.filled,0),coalesce(a.submitted,''),coalesce(a.correct,0),coalesce(a.mark,0)
  FROM works w JOIN students s ON s.grade=w.grade
- LEFT JOIN class_subjects c ON c.grade=w.grade AND c.subject=w.subject
+ JOIN subjects c ON c.grade=w.grade AND c.id=w.subject
  LEFT JOIN attempts a ON a.student=s.id AND a.work=w.id
- WHERE w.id=? AND s.id=? AND (? OR (s.archived=0 AND c.grade IS NOT NULL AND (w.published OR a.submitted IS NOT NULL)))`,
+ WHERE w.id=? AND s.id=? AND (? OR (s.archived=0 AND c.enabled=1 AND (w.published OR a.submitted IS NOT NULL)))`,
 		work, student, admin).Scan(&doc, &answers, &v.Position, &v.Revision, &v.Filled, &v.Submitted, &v.Correct, &v.Mark)
 	if err != nil {
 		return a, v, err
@@ -401,4 +391,15 @@ func (s *school) save(student, work string, d Draft) (Progress, error) {
 		return Progress{}, err
 	}
 	return p, tx.Commit()
+}
+
+func (s *school) change(query string, args ...any) error {
+	result, err := s.db.Exec(query, args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return errNoRows
+	}
+	return nil
 }

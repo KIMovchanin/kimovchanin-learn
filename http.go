@@ -35,7 +35,11 @@ type endpoint func(*http.Request) (any, error)
 func api(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		limit := maxBody
+		if r.Pattern == "POST /api/teacher/works" {
+			limit = maxAssignment
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, int64(limit))
 		data, err := fn(r)
 		if err != nil {
 			var p problem
@@ -59,7 +63,7 @@ func api(fn endpoint) http.HandlerFunc {
 
 func decode(r *http.Request, v any) error {
 	if err := parseJSON(r.Body, v); err != nil {
-		return invalid("Проверьте формат JSON и размер файла (до 1 МиБ)")
+		return invalid("Проверьте формат JSON и размер данных")
 	}
 	return nil
 }
@@ -93,14 +97,27 @@ func static(file string) http.HandlerFunc {
 func (s *school) handler(local bool, host string, network *net.IPNet) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", static("index.html"))
+	mux.HandleFunc("GET /materials.js", static("materials.js"))
+	mux.HandleFunc("GET /motion.js", static("motion.js"))
 	for _, file := range []string{"app.js", "ui.js", "style.css", "assets/glass.webp", "assets/icon.svg", "assets/golos-latin.woff2", "assets/golos-cyrillic.woff2", "assets/OFL.txt"} {
 		mux.HandleFunc("GET /"+file, static(file))
 	}
 	mux.HandleFunc("GET /api/classes", api(func(_ *http.Request) (any, error) { return s.classes() }))
 	mux.HandleFunc("GET /api/classes/{grade}", s.byGrade(func(g int, _ *http.Request) (any, error) { return s.roster(g, false) }))
-	mux.HandleFunc("GET /api/students/{student}", api(s.dashboard))
-	mux.HandleFunc("GET /api/students/{student}/works/{work}", api(s.exercise))
-	mux.HandleFunc("PUT /api/students/{student}/works/{work}", api(func(r *http.Request) (any, error) {
+	mux.HandleFunc("POST /api/logout", api(s.access.logout))
+	mux.HandleFunc("POST /api/students/{student}/login", api(s.studentLogin))
+	student := func(fn endpoint) http.Handler { return s.access.guard(false, api(fn)) }
+	mux.Handle("GET /api/students/{student}", student(s.dashboard))
+	mux.Handle("GET /api/students/{student}/works/{work}", student(s.exercise))
+	mux.Handle("GET /api/students/{student}/works/{work}/images/{image}", student(func(r *http.Request) (any, error) {
+		var src string
+		err := s.db.QueryRow(`SELECT i.src FROM work_images i JOIN works w ON w.id=i.work
+        JOIN students s ON s.grade=w.grade JOIN subjects sub ON sub.grade=w.grade AND sub.id=w.subject
+        WHERE s.id=? AND s.archived=0 AND w.published=1 AND sub.enabled=1 AND i.work=? AND i.id=?`,
+			r.PathValue("student"), r.PathValue("work"), r.PathValue("image")).Scan(&src)
+		return response{"image": src}, err
+	}))
+	mux.Handle("PUT /api/students/{student}/works/{work}", student(func(r *http.Request) (any, error) {
 		var d Draft
 		if err := decode(r, &d); err != nil {
 			return nil, err
@@ -114,7 +131,7 @@ func (s *school) handler(local bool, host string, network *net.IPNet) http.Handl
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -164,18 +181,32 @@ func (s *school) exercise(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if v.Submitted != "" {
+		return response{"title": a.Title, "total": len(a.Questions), "attempt": v.Progress}, nil
+	}
 	tasks := make([]Task, len(a.Questions))
 	for i, q := range a.Questions {
 		tasks[i] = q.Task
 	}
-	return response{"title": a.Title, "note": a.Note, "questions": tasks, "attempt": v}, nil
+	return response{"title": a.Title, "note": a.Note, "theory": a.Theory, "questions": tasks, "attempt": v}, nil
 }
 
 func (s *school) teacherRoutes(m *http.ServeMux) {
+	m.HandleFunc("POST /api/teacher/login", api(s.teacherLogin))
 	m.HandleFunc("GET /admin", static("admin.html"))
 	m.HandleFunc("GET /teacher.js", static("teacher.js"))
 	m.HandleFunc("GET /builder.js", static("builder.js"))
 	m.HandleFunc("GET /teacher.css", static("teacher.css"))
+	private := http.NewServeMux()
+	m.Handle("/api/teacher/", s.access.guard(true, private))
+	m = private
+	m.HandleFunc("GET /api/teacher/classes/{grade}/pins", s.byGrade(func(g int, _ *http.Request) (any, error) {
+		list, err := s.roster(g, false)
+		if err != nil {
+			return nil, err
+		}
+		return s.access.codes(list, time.Now()), nil
+	}))
 	m.HandleFunc("GET /api/teacher/networks", api(func(_ *http.Request) (any, error) { return s.networks.list(), nil }))
 	m.HandleFunc("GET /api/teacher/qr.png", func(w http.ResponseWriter, r *http.Request) {
 		points := s.networks.list()
@@ -230,18 +261,26 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 		}
 		return nil, s.editStudent(g, r.PathValue("student"), input.Name, input.Archived)
 	}))
-	m.HandleFunc("PUT /api/teacher/classes/{grade}/subjects", s.byGrade(func(g int, r *http.Request) (any, error) {
-		var input struct {
-			IDs []string `json:"ids"`
-			Add string   `json:"add"`
-		}
+	putSubject := s.byGrade(func(g int, r *http.Request) (any, error) {
+		var input subjectInput
 		if err := decode(r, &input); err != nil {
 			return nil, err
 		}
-		if input.IDs == nil {
-			return nil, invalid("Ожидается список предметов")
-		}
-		return nil, s.setSubjects(g, input.IDs, input.Add)
+		return nil, s.putSubject(g, r.PathValue("subject"), input)
+	})
+	m.HandleFunc("POST /api/teacher/classes/{grade}/subjects", putSubject)
+	m.HandleFunc("PATCH /api/teacher/classes/{grade}/subjects/{subject}", putSubject)
+	m.HandleFunc("DELETE /api/teacher/classes/{grade}", s.byGrade(func(g int, _ *http.Request) (any, error) {
+		return nil, s.change("DELETE FROM classes WHERE id=?", g)
+	}))
+	m.HandleFunc("DELETE /api/teacher/classes/{grade}/students/{student}", s.byGrade(func(g int, r *http.Request) (any, error) {
+		return nil, s.change("DELETE FROM students WHERE grade=? AND id=?", g, r.PathValue("student"))
+	}))
+	m.HandleFunc("DELETE /api/teacher/classes/{grade}/subjects/{subject}", s.byGrade(func(g int, r *http.Request) (any, error) {
+		return nil, s.change("DELETE FROM subjects WHERE grade=? AND id=?", g, r.PathValue("subject"))
+	}))
+	m.HandleFunc("DELETE /api/teacher/works/{work}", api(func(r *http.Request) (any, error) {
+		return nil, s.change("DELETE FROM works WHERE id=?", r.PathValue("work"))
 	}))
 	m.HandleFunc("POST /api/teacher/backup", api(func(_ *http.Request) (any, error) {
 		name, err := s.backup()
@@ -261,30 +300,40 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return json.RawMessage(raw), nil
+		var a Assignment
+		if err = json.Unmarshal([]byte(raw), &a); err != nil {
+			return nil, err
+		}
+		err = s.restorePictures(&a)
+		return a, err
 	}))
 	m.HandleFunc("PATCH /api/teacher/works/{work}", api(func(r *http.Request) (any, error) {
 		var body struct {
-			Published *bool `json:"published"`
+			Published *bool   `json:"published"`
+			Title     *string `json:"title"`
 		}
 		if err := decode(r, &body); err != nil {
 			return nil, err
 		}
-		if body.Published == nil {
-			return nil, invalid("Укажите доступность работы")
+		id := r.PathValue("work")
+		if body.Title != nil && body.Published == nil {
+			title := normalize(*body.Title)
+			if !label(title, 160) {
+				return nil, invalid("Введите название теста длиной до 160 символов")
+			}
+			return nil, s.change("UPDATE works SET title=? WHERE id=?", title, id)
 		}
-		res, err := s.db.Exec("UPDATE works SET published=? WHERE id=?", *body.Published, r.PathValue("work"))
-		if err != nil {
-			return nil, err
+		if body.Published == nil || body.Title != nil {
+			return nil, invalid("Укажите название или доступность теста")
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil, errNoRows
-		}
-		return nil, nil
+		return nil, s.change("UPDATE works SET published=? WHERE id=?", *body.Published, id)
 	}))
 	m.HandleFunc("GET /api/teacher/works/{work}/results/{student}", api(func(r *http.Request) (any, error) {
 		a, v, err := readAttempt(s.db, r.PathValue("student"), r.PathValue("work"), true)
 		if err != nil {
+			return nil, err
+		}
+		if err = s.restorePictures(&a); err != nil {
 			return nil, err
 		}
 		checks := make([]bool, len(a.Questions))

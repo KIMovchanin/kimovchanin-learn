@@ -13,12 +13,21 @@
 <body data-page="admin">
   <div class="scene" aria-hidden="true"><div class="glass"></div></div>
   <main>
-    <section class="console">
+    <section id="gate" class="tile">
+      <h1>Панель учителя</h1>
+      <form id="sign-in" class="entry-form" method="dialog">
+        <label>Пароль<input name="password" type="password" required maxlength="256" autocomplete="current-password" autofocus></label>
+        <p class="error" role="alert" hidden></p>
+        <button class="btn primary" type="submit">Войти</button>
+      </form>
+    </section>
+    <section class="console" hidden>
       <header class="line">
         <h1>Панель учителя</h1>
         <div class="actions">
           <a href="/" class="btn subtle" target="_blank" rel="noopener">Как ученик</a>
           <button class="btn primary" id="connect">Подключить класс</button>
+          <button class="round" id="logout" aria-label="Выйти" title="Выйти"></button>
         </div>
       </header>
       <nav id="grades" aria-label="Класс"></nav>

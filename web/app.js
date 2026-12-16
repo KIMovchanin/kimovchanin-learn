@@ -1,4 +1,5 @@
-import { $, $$, esc, request, icon, pixels, sprite, pencil, levels, classes, refreshClasses, gradeText, countTasks, dateText, toast, confirmBox } from './ui.js'
+import { taskView, loadImages, theory, bindSlider } from './materials.js'
+import { $, $$, esc, request, login, logout, modal, difficulty, icon, pixels, sprite, pencil, classes, refreshClasses, gradeText, countTasks, dateText, toast, confirmBox } from './ui.js'
 
 const app = $('#app')
 const digits = [
@@ -31,6 +32,7 @@ const subjectsArt = {
 }
 
 let route = {}
+let listing='', checking=false
 let editor = null
 let nav = 0
 let token = Math.random().toString(36).slice(2)
@@ -51,6 +53,7 @@ function home() {
   render('Выберите класс','home',`<section class="home">
     <div class="mascot">${sprite()}</div>
     <h1>Выберите класс</h1>
+    ${classes.length?'':'<p class="empty">Учитель пока не добавил классы.</p><button class="btn subtle" data-home>Обновить</button>'}
     <div class="grade-grid">${classes.map(({id,name})=>`<button class="tile grade" aria-label="${esc(gradeText(id))}" data-grade="${id}">
       ${/^\d{1,2}[АБВГДЕ]?$/.test(name)?`<span class="number">${pixelNumber(name)}</span>`:
         `<span class="section-name ${name.length>4?'long':''}">${esc(name)}</span>`}${arrow}</button>`).join('')}</div>
@@ -79,36 +82,79 @@ function roster(grade,students) {
     $('.empty').hidden=count>0
   }
 }
+function enterPIN(id,name,resume=false){
+  const el=modal('Введите PIN',`<form id="pin-form" autocomplete="off">
+    <p>${esc(name)} · ${esc(gradeText(route.grade))}</p>
+    <label for="pin">Код у учителя меняется каждую минуту</label>
+    <input id="pin" name="pin" type="text" maxlength="6" required minlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="••••••" aria-label="PIN-код">
+    <p class="error" role="alert" hidden></p>
+    <button class="btn primary" type="submit">Войти ${icon('arrow')}</button>
+  </form>`)
+  const input=$('#pin'), form=$('#pin-form'), error=$('.error',form)
+  input.focus()
+  input.oninput=()=>{
+    input.value=input.value.toUpperCase().replace(/\s/g,'')
+    error.hidden=true
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const button=$('button',form)
+    if(button.disabled)return
+    button.disabled=true
+    try{
+      await login('students/'+id,{pin:input.value})
+      if(!el.open||!form.isConnected){logout();return}
+      el.close()
+      if(resume&&editor){editor.flush();return}
+      await navigate(resume?route:{grade:route.grade,person:id},resume?'replace':'push')
+    }catch(err){
+      error.hidden=false
+      error.textContent=err.message
+      input.select()
+    }finally{button.disabled=false}
+  }
+}
+window.addEventListener('expired',()=>{
+  if(route.person)setTimeout(()=>{
+    if(route.person)enterPIN(route.person,$('.profile strong')?.textContent||'Ученик',true)
+  },0)
+})
+
 function subjectList(d) {
+  listing=JSON.stringify(d)
   const cards=d.subjects.map((s,i)=>`<button class="tile subject" data-subject="${esc(s.id)}">
-    ${subjectsArt[s.id]?pixels(subjectsArt[s.id],'subject-art'):sprite(i)}
+    ${Object.hasOwn(subjectsArt,s.id)?pixels(subjectsArt[s.id],'subject-art'):sprite(i)}
     <span>${esc(s.name)}</span>${arrow}</button>`)
   render('Предметы','subjects',`<section class="page">${header(d.student,'Ученики')}
     <h1>Предметы</h1><div class="subject-grid">${cards.join('')}</div>
     ${cards.length?'':'<p class="empty">Для этого класса пока нет предметов.</p>'}</section>`)
 }
 function workList(d,subject) {
-  const available=[],completed=[]
+  listing=JSON.stringify(d)
+  const available=[],completed=[],unavailable=[]
   for(const w of d.works.filter(w=>w.subject===subject.id)) {
     const p=d.progress.find(p=>p.work===w.id)
     const done=!!p?.submitted
+    const closed=!w.published&&!done
     const info=done?`${p.correct} из ${w.total} верно · ${dateText(p.submitted)}`
-      :p?`Решено ${p.filled} из ${w.total} · ${levels[w.mode]}`:`${countTasks(w.total)} · ${levels[w.mode]}`
-    const card=`<button class="tile work" data-work="${esc(w.id)}">
+      :(p?`Отвечено ${p.filled} из ${w.total}`:countTasks(w.total))+difficulty(w)
+    const card=`<button class="tile work" ${closed?'disabled':`data-work="${esc(w.id)}"`}>
       <span class="work-meta"><strong>${esc(w.title)}</strong><small>${info}</small></span>
-      ${done?pencil(p.mark):`<span class="start">${p?'Продолжить':'Начать'} ${icon('arrow')}</span>`}
+      ${done?pencil(p.mark):closed?`<span class="locked">${icon('lock',18)} Закрыто</span>`:`<span class="start">${p?'Продолжить':'Начать'} ${icon('arrow')}</span>`}
     </button>`
-    const list=done?completed:available
+    const list=done?completed:closed?unavailable:available
     list.push(card)
   }
   render(subject.name,'works',`<section class="page">${header(d.student,'Предметы')}
     <h1>${esc(subject.name)}</h1><div class="group">
     <h2>Доступные задачи</h2>${available.join('')||'<p class="empty">Новых работ пока нет.</p>'}
     </div><div class="group"><h2>Выполненные задачи</h2>
-    ${completed.join('')||'<p class="empty">Здесь появятся сданные работы.</p>'}</div></section>`)
+    ${completed.join('')||'<p class="empty">Здесь появятся сданные работы.</p>'}</div>
+    <div class="group"><h2>Недоступные задачи</h2>
+    ${unavailable.join('')||'<p class="empty">Закрытых работ нет.</p>'}</div></section>`)
 }
 function result(student, subject, data, p) {
-  const n=data.questions.length
+  const n=data.total??data.questions.length
   const percent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1,roundingMode:'floor'}).format(p.correct*100/n)
   render('Результат','result',`<section class="page">${header(student,subject.name)}
     <div class="tile report">
@@ -151,6 +197,7 @@ async function navigate(next, how='push') {
       }
     }
     if(current!==nav)return
+    if(route.person&&!next.person)logout()
     editor=null
     route=next
     if(!next.grade) token=Math.random().toString(36).slice(2)
@@ -158,7 +205,14 @@ async function navigate(next, how='push') {
     draw()
   } catch(error) {
     if(current!==nav)return
+    if(error.status===401){if(!route.person)navigate({},'replace');return}
     if(error.status===404) {
+      if(next.work&&next.person){
+        await navigate({grade:next.grade,person:next.person,subject:next.subject},'replace')
+        toast('Тест больше недоступен.')
+        return
+      }
+      logout()
       editor=null
       route={}
       history.replaceState({token,route},'')
@@ -183,7 +237,7 @@ app.addEventListener('click',e=>{
   if('home'in d)navigate({},'replace')
   else if('back'in d && route.grade)history.back()
   else if(d.grade)navigate({grade:+d.grade})
-  else if(d.person)navigate({grade:route.grade,person:d.person})
+  else if(d.person)enterPIN(d.person,$('span',b).textContent)
   else if(d.subject)navigate({...route,subject:d.subject})
   else if(d.work)navigate({...route,work:d.work})
 })
@@ -199,18 +253,55 @@ window.addEventListener('beforeunload',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)editor?.flush()})
 window.addEventListener('online',()=>editor?.flush())
 
+// Update availability without reloading an open answer form or moving focus.
+async function checkAvailability(){
+  if(!route.person||document.body.dataset.page==='result'||checking||document.hidden||app.inert||document.querySelector('dialog[open]')||editor?.submitting)return
+  const current=nav
+  checking=true
+  try {
+    const d=await request('students/'+route.person)
+    if(current!==nav||app.inert||editor?.submitting||document.querySelector('dialog[open]'))return
+    if(editor){
+      const w=d.works.find(w=>w.id===route.work)
+      if(!w?.published){
+        editor.stop()
+        editor=null
+        await navigate({grade:route.grade,person:route.person,subject:route.subject},'replace')
+        toast(w?'Учитель закрыл тест. Сохранённые ответы останутся в работе.':'Работа больше недоступна.')
+      }
+    }else if(['subjects','works'].includes(document.body.dataset.page)&&listing!==JSON.stringify(d)){
+      const oldScroll=window.scrollY, focus=document.activeElement
+      const s=d.subjects.find(s=>s.id===route.subject)
+      if(s)workList(d,s)
+      else subjectList(d)
+      if(focus?.dataset.work||focus?.dataset.subject)
+        $$('button.tile').find(el=>el.dataset.work===focus.dataset.work&&el.dataset.subject===focus.dataset.subject)?.focus({preventScroll:true})
+      window.scrollTo(0,oldScroll)
+    }
+  }catch(error){
+    if(error.status===404&&current===nav){
+      editor?.stop()
+      editor=null
+      navigate({},'replace')
+    }
+  }finally{checking=false}
+}
+setInterval(checkAvailability,8000)
+document.addEventListener('visibilitychange',checkAvailability)
 function exercise(student,subject,data) {
   const {questions,attempt}=data
   const n=questions.length
   const answers=attempt.answers.slice()
   let {position,revision}=attempt
-  let version=0, saved=0, timer=0, pending=null, blocked=false
+  let version=0, saved=0, timer=0, pending=null, blocked=false, stopped=false
   const url=pathFor(student.id,route.work)
+  const imageCache=new Map()
   render(data.title,'exercise',`<section class="paper">
     ${header(student,subject.name)}
     <h1>${esc(data.title)}</h1>
     <div class="workspace">
       <section class="tile problem">
+        ${theory(data.theory)}
         <div id="question"></div>
         <div class="actions steps">
           <button class="btn subtle prev">${icon('back')} Назад</button>
@@ -219,11 +310,15 @@ function exercise(student,subject,data) {
       </section>
       <aside class="tile navigator">
         <div class="line"><h2>Задачи</h2><span id="answered"></span></div>
+        <div class="meter" aria-hidden="true"><div></div></div>
         <div class="jump">${questions.map((_,i)=>`<button data-jump="${i}">${i+1}</button>`).join('')}</div>
         <button class="btn subtle finish">Сдать работу ${icon('check')}</button>
         <button class="save-status" type="button" aria-live="polite" disabled></button>
       </aside>
     </div></section>`)
+  $$('.study details').forEach(block=>block.ontoggle=()=>{
+    if(block.open)loadImages(block,url,imageCache)
+  })
   const status=$('.save-status')
   const state=(msg,retry=false)=>{
     status.textContent=msg
@@ -235,6 +330,7 @@ function exercise(student,subject,data) {
   const filled=()=>answers.filter(a=>a.trim()).length
   function updateMap() {
     $('#answered').textContent=filled()+' / '+n
+    $('.meter div').style.transform='scaleX('+filled()/n+')'
     $$('.jump button').forEach((b,i)=>{
       b.classList.toggle('filled',!!answers[i].trim())
       b.classList.toggle('active',i===position)
@@ -264,7 +360,7 @@ function exercise(student,subject,data) {
     }
     pending=(async()=>{
       try {
-        while(saved!==version) {
+        while(saved!==version&&!stopped) {
           if(invalid()!==-1){state('Нужно ввести число');return false}
           const v=version
           const p=await request(url,'PUT',{answers,position,revision,submit:false})
@@ -274,6 +370,13 @@ function exercise(student,subject,data) {
         state('Сохранено')
         return true
       } catch(error) {
+        if(stopped)return false
+        if(error.status===404){
+          editor=null
+          navigate({grade:route.grade,person:route.person,subject:route.subject},'replace')
+          toast('Тест больше недоступен.')
+          return false
+        }
         blocked=error.status===409
         state(blocked?'Открыть версию с сервера':'Не сохранено · Повторить',true)
         toast(error.message)
@@ -282,7 +385,7 @@ function exercise(student,subject,data) {
     })()
     return pending
   }
-  editor={flush,dirty:()=>version!==saved||!!pending,submitting:false}
+  editor={flush,dirty:()=>version!==saved||!!pending,submitting:false,stop:()=>{stopped=true;clearTimeout(timer)}}
   status.onclick=()=>{
     if(blocked)confirmBox('Обновить работу?','Несохранённые изменения этой вкладки будут потеряны.','Открыть',async()=>{
       const old=editor
@@ -295,19 +398,15 @@ function exercise(student,subject,data) {
   state(revision?'Сохранено':'')
   function draw() {
     const q=questions[position]
-    $('#question').innerHTML=`<div class="line question-top">
-        <span>Задача ${position+1} из ${n}</span>
-        <span class="level l${q.level}">${levels[q.level]}</span>
-      </div>
-      <h2 tabindex="-1">${esc(q.topic)}</h2>
-      <p class="question-text">${esc(q.text)}</p>
-      ${data.note?`<p class="note">${esc(data.note)}</p>`:''}
-      ${q.options?`<fieldset class="choices"><legend class="sr">Выберите ответ</legend>
-        ${q.options.map((o,i)=>`<label><input type="radio" name="choice" value="${i}" ${answers[position]===o?'checked':''}><span>${esc(o)}</span></label>`).join('')}
-        </fieldset>`:`<label class="answer-field"><span class="sr">Ваш ответ ${esc(q.unit)}</span>
-        <input class="answer" inputmode="${q.format==='text'?'text':'decimal'}" autocomplete="off" placeholder="Ваш ответ" maxlength="${q.format==='text'?'250':'48'}" value="${esc(answers[position])}">
-        <span>${esc(q.unit)}</span></label>
-        <span class="format-hint">Введите число, например 2,5</span>`}`
+    $('#question').innerHTML=taskView(q,answers[position],position,n,data.note)
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      $('#question').animate([{opacity:.45,translate:'6px 0'},{opacity:1,translate:'0 0'}],{duration:170,easing:'ease-out'})
+    }
+    loadImages($('#question'),url,imageCache)
+    if(q.format==='slider')bindSlider($('#question'),q,answers[position],v=>{
+      answers[position]=v
+      changed()
+    })
     $$('.choices input').forEach(el=>el.onchange=()=>{
       answers[position]=q.options[+el.value]
       changed(0)
@@ -358,6 +457,10 @@ function exercise(student,subject,data) {
           editor=null
           result(student,subject,data,p)
         } catch(error) {
+          if(error.status===404){
+            editor=null
+            navigate({grade:route.grade,person:route.person,subject:route.subject},'replace')
+          }
           if(error.status===409){
             blocked=true
             state('Открыть версию с сервера',true)

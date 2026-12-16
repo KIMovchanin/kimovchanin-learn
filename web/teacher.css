@@ -190,3 +190,90 @@ dialog:has(#builder) h2 { font-size:24px }
   .test-bar .actions .btn { font-size:12px; padding-inline:7px }
   .editor-foot .actions .btn { padding-inline:9px }
 }
+
+
+main:has(.console[hidden]) { align-items:center }
+#gate { max-width:430px; padding:clamp(24px,4vw,40px) }
+#gate h1 { font-size:clamp(30px,5vw,39px); margin:20px 0 28px }
+#gate .sprite { width:46px; color:var(--lime) }
+#gate .btn { width:100%; margin-top:6px }
+#gate p { margin:12px 0 }
+#pin-clock { font-variant-numeric:tabular-nums }
+#pin-clock.soon { color:#ff94d4 }
+.person-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:clamp(14px,4vw,66px) }
+.person-pin { display:flex; align-items:center; gap:12px }
+.person-pin code { color:var(--lime); font:600 21px/1 Consolas,monospace; letter-spacing:.1em; user-select:all }
+.person-pin button { color:var(--muted) }
+.person-pin [aria-pressed=true] { color:var(--lime) }
+.person-row .actions { grid-column:3 }
+@media(max-width:700px) {
+  .person-row { grid-template-columns:1fr auto; gap:10px }
+  .person-row>span { grid-column:1 / -1 }
+  .person-row .actions { grid-column:2 }
+  .person-pin { gap:7px }
+  .person-pin code { font-size:17px }
+  .person-row .round { padding:7px; min-width:35px; min-height:35px }
+}
+
+
+#sections #delete-class { margin-left:auto; color:#d99ba9; padding-inline:8px }
+#sections #delete-class:hover,.round.danger:hover { color:#ff829c; background:#ff586218 }
+.btn.primary.danger { background:#ff8090; color:#22070c }
+.round.danger { color:#ffacb9 }
+.subject-row { padding:18px 0; border-top:1px solid var(--border) }
+.subject-row code { display:inline-block; margin-top:6px; color:var(--lime); user-select:all; font-size:15px }
+.subject-row small { color:var(--muted); margin-left:10px }
+.subject-row .actions { flex:none }
+#subject-form .switch { display:flex; align-items:center; gap:10px; color:var(--ink) }
+#subject-form .switch input { accent-color:var(--lime); margin:0; width:19px; height:19px }
+.entry-form .actions { margin-top:20px }
+#subject-form small { font-size:14px }
+.work-row .actions { max-width:100% }
+@media(max-width:700px) {
+  #sections #delete-class { padding-inline:0; margin-left:0 }
+  .subject-row h3 { font-size:18px }
+  .work-row .actions { gap:7px; justify-content:flex-start }
+  .work-row .btn { min-height:40px; padding:9px 12px }
+  .work-row .round { min-height:40px; min-width:40px }
+}
+@media(max-width:400px){
+  .work-row .btn { padding-inline:10px; font-size:13px }
+  .work-row .btn svg { display:none }
+  .person-pin { gap:4px }
+  .person-row .actions { gap:4px }
+}
+
+
+dialog.preview { width:min(770px,94vw); padding:clamp(17px,3vw,38px) }
+.preview>.line { margin-bottom:28px }
+.preview .answer-field input { border:0; background:none; font-size:21px; padding:0 }
+.preview input[type=radio] { width:18px; padding:0 }
+.review .study { margin-top:20px }
+.review-item .illustration { margin:16px }
+.review-item p { white-space:pre-wrap }
+.builder-tools { display:flex; gap:12px; justify-content:space-between; margin-top:19px; flex-wrap:wrap }
+.builder-tools button,.pick-image { display:inline-flex; align-items:center; gap:8px; color:var(--lime); font-size:15px; min-height:34px }
+.builder-tools button:first-child,.theory-card h3 { color:#ff90d1 }
+.builder-tools button:hover,.media-control button:hover,#builder .pick-image:hover { color:#fff }
+#builder .pick-image { cursor:pointer; flex-direction:row; color:#c3e6a2; padding-right:6px }
+.media-control { display:flex; align-items:center; flex-wrap:wrap; margin-top:10px; gap:7px 14px }
+.media-control .illustration,.media-control label:not(.pick-image) { width:100%; margin:0 }
+.media-control .illustration img { max-height:220px }
+.media-control .pick-image:focus-within { outline:2px solid var(--lime); outline-offset:2px }
+[data-unset] { color:#ff94b9; font-size:14px }
+.theory-card { background:#2b222c; border-color:#ff90d13b }
+#builder .numeric-fields.scale-fields { grid-template-columns:repeat(3,minmax(0,1fr)) }
+#builder .scale-fields label:last-child { grid-column:auto }
+@media(max-width:420px) {
+  .builder-tools { gap:6px }
+  .builder-tools button { font-size:13px }
+  .question-line h3 { font-size:17px }
+  .question-line .actions { flex:none; gap:6px }
+}
+
+
+#grades button.long { flex-basis:150px; font-size:17px; line-height:1.2; text-wrap:balance }
+#grades button,#sections button,.result-row strong,.person-pin code { transition:background-color .19s,color .19s,border-color .19s,transform .2s }
+#sections button[aria-pressed=true]::after { animation:show-tab .22s ease-out; transform-origin:left }
+@keyframes show-tab { from {transform:scaleX(.12)} }
+@media(max-width:700px){ #grades button.long { flex-basis:110px; font-size:15px } }

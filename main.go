@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,7 +47,23 @@ func run() error {
 	browser := flag.Bool("open", true, "открыть панель учителя в браузере")
 	initOnly := flag.Bool("init", false, "подготовить базу и загрузить работы без запуска сайта")
 	roster := flag.Bool("roster", false, "при -init добавить списки классов из JSON на стандартном вводе")
+	setPassword := flag.Bool("set-password", false, "задать пароль учителя через стандартный ввод")
 	flag.Parse()
+	if *setPassword {
+		if err := os.MkdirAll(*data, 0700); err != nil {
+			return err
+		}
+		fmt.Print("Новый пароль учителя (ввод виден): ")
+		reader := bufio.NewScanner(os.Stdin)
+		if !reader.Scan() {
+			return errors.New("пароль не введён")
+		}
+		if err := (&school{dir: *data}).setPassword(strings.TrimSuffix(reader.Text(), "\r")); err != nil {
+			return err
+		}
+		fmt.Println("Пароль сохранён.")
+		return nil
+	}
 	if *roster && !*initOnly {
 		return errors.New("для загрузки списков укажите -init")
 	}
@@ -82,6 +100,11 @@ func run() error {
 	}
 	if *ip != "" && (net.ParseIP(*ip).To4() == nil || !net.ParseIP(*ip).IsPrivate()) {
 		return errors.New("укажите IPv4 локальной сети через -ip")
+	}
+	if _, err := os.Stat(filepath.Join(*data, "admin.key")); errors.Is(err, os.ErrNotExist) {
+		return errors.New("сначала задайте пароль учителя: learn.exe -set-password")
+	} else if err != nil {
+		return err
 	}
 	// Keep the teacher panel on its original loopback address.
 	adminPort := *port

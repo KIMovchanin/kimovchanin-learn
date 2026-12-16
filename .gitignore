@@ -6,6 +6,7 @@
 !/go.sum
 !/*.go
 !/schema.sql
+!/upgrade.sql
 !/LICENSE
 !/README.md
 !/AGENTS.md

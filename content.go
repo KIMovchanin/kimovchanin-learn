@@ -23,6 +23,9 @@ var decimal = regexp.MustCompile(`^[+-]?([0-9]+([.,][0-9]*)?|[.,][0-9]+)$`)
 
 // Only these fields are served to students. Never serialize a Question there.
 type Task struct {
+	Image   string   `json:"image,omitempty"`
+	Alt     string   `json:"alt,omitempty"`
+	Range   *Scale   `json:"range,omitempty"`
 	Format  string   `json:"format,omitempty"`
 	Topic   string   `json:"topic"`
 	Text    string   `json:"text"`
@@ -37,6 +40,7 @@ type Question struct {
 	Solution  string  `json:"solution,omitempty"`
 }
 type Assignment struct {
+	Theory    []Reading  `json:"theory,omitempty"`
 	ID        string     `json:"id"`
 	Grade     int        `json:"grade"`
 	Subject   string     `json:"subject"`
@@ -83,6 +87,9 @@ func (q Question) check(answer string) (valid, correct bool) {
 		return false, false
 	}
 	v, ok := number(answer)
+	if q.Format == "slider" && (!ok || q.Range == nil || !q.Range.includes(v)) {
+		return false, false
+	}
 	key, _ := number(q.Answer)
 	return ok, ok && (v == key || (q.Tolerance > 0 && math.Abs(key-v) <= q.Tolerance+1e-12*q.Tolerance))
 }
@@ -111,6 +118,14 @@ func (a Assignment) validate() error {
 	if a.Mode < 1 || a.Mode > 6 || len(a.Questions) < 1 || len(a.Questions) > 100 {
 		return errors.New("укажите режим от 1 до 6 и от 1 до 100 задач")
 	}
+	if len(a.Theory) > 20 {
+		return errors.New("слишком много блоков теории (до 20)")
+	}
+	for i, block := range a.Theory {
+		if !label(block.Title, 120) || len(block.Text) > 24000 || (strings.TrimSpace(block.Text) == "" && block.Image == "") {
+			return fmt.Errorf("блок теории %d — нужны заголовок и текст или рисунок", i+1)
+		}
+	}
 	for i, q := range a.Questions {
 		bad := func(why string) error { return fmt.Errorf("задача %d — %s", i+1, why) }
 		if !label(q.Topic, 120) || strings.TrimSpace(q.Text) == "" || len(q.Text) > 12000 || len(q.Solution) > 12000 || len(q.Unit) > 80 {
@@ -119,7 +134,14 @@ func (a Assignment) validate() error {
 		if q.Level < 1 || q.Level > 5 || (a.Mode != 6 && q.Level != a.Mode) {
 			return bad("уровень должен быть от 1 до 5 и соответствовать режиму")
 		}
-		if q.Format != "" && (q.Format != "text" || len(q.Options) > 0 || q.Tolerance != 0 || q.Unit != "") {
+		if q.Format == "slider" {
+			answer, ok := number(q.Answer)
+			if !ok || len(q.Options) > 0 || q.Range == nil || !q.Range.includes(answer) {
+				return bad("проверьте границы, шаг и ответ ползунка")
+			}
+		} else if q.Range != nil {
+			return bad("диапазон доступен только для ползунка")
+		} else if q.Format != "" && (q.Format != "text" || len(q.Options) > 0 || q.Tolerance != 0 || q.Unit != "") {
 			return bad("для короткого текста используйте только формат text без вариантов, единицы и погрешности")
 		}
 		if len(q.Options) > 0 {
@@ -149,23 +171,37 @@ func (s *school) importWork(a Assignment) (bool, error) {
 	if err := a.validate(); err != nil {
 		return false, invalid(err.Error())
 	}
+	pics, err := splitPictures(&a)
+	if err != nil {
+		return false, err
+	}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return false, err
 	}
-	result, err := s.db.Exec(`INSERT OR IGNORE INTO works(id,grade,subject,title,total,mode,content)
- SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM subjects WHERE id=?)`,
-		a.ID, a.Grade, a.Subject, a.Title, len(a.Questions), a.Mode, string(raw), a.Subject)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT OR IGNORE INTO works(id,grade,subject,title,total,mode,content)
+ SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM subjects WHERE grade=? AND id=?)`,
+		a.ID, a.Grade, a.Subject, a.Title, len(a.Questions), a.Mode, string(raw), a.Grade, a.Subject)
 	if err != nil {
 		return false, err
 	}
 	if n, _ := result.RowsAffected(); n == 1 {
-		return true, nil
+		for id, src := range pics {
+			if _, err = tx.Exec("INSERT INTO work_images(work,id,src) VALUES(?,?,?)", a.ID, id, src); err != nil {
+				return false, err
+			}
+		}
+		return true, tx.Commit()
 	}
 	var prev string
-	err = s.db.QueryRow("SELECT content FROM works WHERE id=?", a.ID).Scan(&prev)
+	err = tx.QueryRow("SELECT content FROM works WHERE id=?", a.ID).Scan(&prev)
 	if errors.Is(err, errNoRows) {
-		return false, invalid("Предмет с таким кодом не найден")
+		return false, invalid("В этом классе нет предмета с таким кодом")
 	}
 	if err != nil {
 		return false, err
@@ -193,13 +229,16 @@ func (s *school) loadFiles() error {
 		if err != nil {
 			return err
 		}
-		if len(raw) > maxBody {
-			return fmt.Errorf("%s превышает 1 МиБ", entry.Name())
+		if len(raw) > maxAssignment {
+			return fmt.Errorf("%s превышает 12 МиБ", entry.Name())
 		}
 		var a Assignment
 		err = parseJSON(bytes.NewReader(raw), &a)
 		if err == nil {
-			_, err = s.importWork(a)
+			var edited bool
+			if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM local_edits WHERE work=?)", a.ID).Scan(&edited); err == nil && !edited {
+				_, err = s.importWork(a)
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("%s — %w", entry.Name(), err)

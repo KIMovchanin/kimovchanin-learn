@@ -69,7 +69,7 @@ func (s *school) addClass(name string, copyFrom int) (Class, error) {
 			return Class{}, invalid("Номер класса должен быть от 1 до 99")
 		}
 		c.Name = strconv.Itoa(c.ID)
-	} else if err = tx.QueryRow("SELECT max(100,max(id)+1) FROM classes").Scan(&c.ID); err != nil {
+	} else if err = tx.QueryRow("SELECT max(100,coalesce(max(id),0)+1) FROM classes").Scan(&c.ID); err != nil {
 		return Class{}, err
 	}
 	res, err := tx.Exec("INSERT INTO classes(id,name,name_key) VALUES(?,?,?) ON CONFLICT DO NOTHING", c.ID, c.Name, strings.ToLower(c.Name))
@@ -80,7 +80,7 @@ func (s *school) addClass(name string, copyFrom int) (Class, error) {
 		return Class{}, conflict("Такой класс уже существует")
 	}
 	if copyFrom != 0 {
-		if _, err = tx.Exec("INSERT INTO class_subjects(grade,subject) SELECT ?,subject FROM class_subjects WHERE grade=?", c.ID, copyFrom); err != nil {
+		if _, err = tx.Exec("INSERT INTO subjects(grade,id,name) SELECT ?,id,name FROM subjects WHERE grade=? AND enabled=1", c.ID, copyFrom); err != nil {
 			return Class{}, err
 		}
 	}

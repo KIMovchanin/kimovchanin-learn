@@ -1,7 +1,50 @@
+import { picture, theory } from './materials.js'
 import { buildTest, loadDraft } from './builder.js'
-import { $, $$, esc, request, icon, sprite, pencil, levels, countTasks, dateText, classes, refreshClasses, classLabel, gradeText, toast, modal, confirmBox } from './ui.js'
+import { $, $$, esc, request, login, logout, difficulty, icon, sprite, pencil, levels, countTasks, dateText, classes, refreshClasses, classLabel, gradeText, toast, modal, confirmBox } from './ui.js'
 
 const content=$('#content')
+let signedIn=false, pinTimer=0
+const revealed=new Set()
+function lock() {
+  signedIn=false
+  loadID++
+  clearTimeout(pinTimer)
+  revealed.clear()
+  for(const dlg of document.querySelectorAll('dialog[open]'))dlg.close()
+  $('#modal').replaceChildren()
+  $('.console').hidden=true
+  data=null
+  content.replaceChildren()
+  $('#gate').hidden=false
+  $('#sign-in input').focus()
+}
+$('#sign-in').onsubmit=async e=>{
+  e.preventDefault()
+  const form=e.currentTarget, error=$('.error',form)
+  const button=$('button',form)
+  button.disabled=true
+  error.hidden=true
+  try {
+    await login('teacher',{password:form.elements.password.value})
+    form.reset()
+    signedIn=true
+    $('#gate').hidden=true
+    $('.console').hidden=false
+    await init()
+  } catch(err) {
+    error.textContent=err.message
+    error.hidden=false
+    form.elements.password.select()
+  } finally {button.disabled=false}
+}
+$('#logout').innerHTML=icon('exit')
+$('#logout').onclick=()=>{
+  logout()
+  lock()
+}
+window.addEventListener('expired',lock)
+window.addEventListener('pageshow',e=>{if(e.persisted){logout();lock()}})
+$('#gate h1').insertAdjacentHTML('beforebegin',sprite())
 const sections = {journal:'Журнал', students:'Ученики', subjects:'Предметы', works:'Тесты'}
 let workSubject=''
 let grade=9, section='journal', selected='', data=null, loadID=0, busy=false
@@ -22,17 +65,20 @@ function showError(err) {
 }
 function select(sectionName) {
   section=sectionName
-  $$('#sections button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.section===section?'true':'false'))
+  $$('#sections [data-section]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.section===section?'true':'false'))
   if(data) draw()
 }
 function draw() {
+  clearTimeout(pinTimer)
+  revealed.clear()
+  $('#delete-class').disabled=false
   if(section==='journal')journal()
   if(section==='students')students()
   if(section==='subjects')subjects()
   if(section==='works')works()
 }
 async function load(quiet=false) {
-  if(quiet&&busy)return
+  if(!signedIn||!grade||(quiet&&busy))return
   const id=++loadID
   try {
     const d=await request(endpoint())
@@ -52,6 +98,8 @@ async function load(quiet=false) {
   }
 }
 function changeGrade(g) {
+  $('#delete-class').disabled=true
+  clearTimeout(pinTimer)
   grade=g
   selected=''
   workSubject=''
@@ -142,7 +190,8 @@ async function review(w,st) {
       const checked=st?(result.checks[i]?'right':'wrong'):''
       return `<details class="review-item ${checked}">
        <summary><strong>${i+1}. ${esc(q.topic)}</strong>${st?`<span>${result.checks[i]?'Верно':p.answers[i]?'Ошибка':'Пропуск'}</span>`:`<span>${levels[q.level]}</span>`}</summary>
-       <p>${esc(q.text)}</p>
+       <p>${esc(q.text)}</p>${picture(q)}
+       ${q.range?`<p>Шкала от ${q.range.min} до ${q.range.max} · шаг ${q.range.step}</p>`:''}
        ${q.options?`<ol>${q.options.map(o=>`<li>${esc(o)}</li>`).join('')}</ol>`:''}
        ${st?`<p>Ответ ученика — <b>${answer(q,p.answers[i])}</b></p>`:''}
        <p>Верный ответ — <b>${answer(q,q.answer)}</b>${q.tolerance?` ± ${q.tolerance}`:''}</p>
@@ -153,6 +202,7 @@ async function review(w,st) {
       ${st?`<div class="line"><p>${esc(w.title)}<br>${p.submitted?`${p.correct} из ${w.total} верно · ${dateText(p.submitted)}`:`В процессе · ${p.filled} из ${w.total}`}</p>${p.mark?pencil(p.mark):''}</div>`:''}
       ${a.note?`<p>${esc(a.note)}</p>`:''}
       ${p?.submitted?'<button class="btn subtle reopen">Вернуть на доработку</button>':''}
+      ${theory(a.theory)}
       ${questions}
     </div>`)
     el.scrollTop=0
@@ -183,20 +233,73 @@ function studentForm(st) {
   }
 }
 
+function updatePins(){
+  const timer=$('#pin-clock')
+  if(!timer || !signedIn)return
+  clearTimeout(pinTimer)
+  const codes=$$('[data-code]')
+  const hide=()=>codes.forEach(el=>el.textContent='••••••')
+  if(document.hidden){hide();return}
+  const start=performance.now()
+  request(endpoint()+'/pins').then(result=>{
+    if(!timer.isConnected)return
+    const expires=start+result.remaining
+    function tick(){
+      if(!timer.isConnected)return
+      if(document.hidden){hide();return}
+      const left=expires-performance.now()
+      if(left<=0){hide();timer.textContent='Обновление…';updatePins();return}
+      timer.textContent='Новые PIN через '+Math.ceil(left/1000)+' с'
+      timer.classList.toggle('soon',left<10000)
+      for(const el of codes){
+        const pin=result.codes[el.dataset.code]
+        const display=revealed.has(el.dataset.code)?(pin||'—'):'••••••'
+        if(el.textContent!==display)el.textContent=display
+      }
+      pinTimer=setTimeout(tick,Math.min(1000,left))
+    }
+    tick()
+    $$('[data-reveal]').forEach(btn=>btn.onclick=()=>{
+      const id=btn.dataset.reveal
+      if(revealed.has(id))revealed.delete(id)
+      else revealed.add(id)
+      btn.setAttribute('aria-pressed',String(revealed.has(id)))
+      btn.title=revealed.has(id)?'Скрыть PIN':'Показать PIN'
+      btn.innerHTML=icon(revealed.has(id)?'hide':'eye',18)
+      clearTimeout(pinTimer)
+      tick()
+    })
+  }).catch(()=>{
+    if(!timer.isConnected)return
+    hide()
+    timer.textContent='Нет связи'
+    pinTimer=setTimeout(updatePins,3000)
+  })
+}
+document.addEventListener('visibilitychange',updatePins)
+
 function students() {
   const archived=data.students.filter(p=>p.archived)
   function row(st) {
     return `<div class="line person-row"><span>${esc(st.name)}</span>
+      ${st.archived?'':`<div class="person-pin"><code data-code="${st.id}">••••••</code><button class="round" data-reveal="${st.id}" title="Показать PIN" aria-pressed="false" aria-label="PIN · ${esc(st.name)}">${icon('eye',18)}</button></div>`}
       <div class="actions"><button class="round" data-edit="${st.id}" title="Изменить" aria-label="Изменить имя">${icon('edit',17)}</button>
+      <button class="round danger" data-remove-student="${st.id}" title="Удалить ученика" aria-label="Удалить ученика ${esc(st.name)}">${icon('trash',17)}</button>
       <button class="round" data-archive="${st.id}" title="${st.archived?'Восстановить':'В архив'}" aria-label="${st.archived?'Восстановить':'В архив'}">${icon(st.archived?'retry':'archive',17)}</button></div></div>`
   }
   content.innerHTML=`<div class="line toolbar"><h2>${className()} · ${roster().length}</h2>
     <button class="btn primary" id="add">${icon('plus')} Добавить</button></div>
+    ${roster().length?'<div class="line small-meta pin-info"><span>Личный PIN</span><span id="pin-clock">Обновление…</span></div>':''}
     ${roster().map(row).join('')||'<p class="empty">В этом классе пока нет учеников.</p>'}
     ${archived.length?`<details class="archive"><summary>Архив · ${archived.length}</summary>${archived.map(row).join('')}</details>`:''}`
+  updatePins()
   const byID=id=>data.students.find(p=>p.id===id)
   $('#add').onclick=()=>studentForm()
   $$('[data-edit]').forEach(b=>b.onclick=()=>studentForm(byID(b.dataset.edit)))
+  $$('[data-remove-student]').forEach(b=>b.onclick=()=>{
+    const st=byID(b.dataset.removeStudent)
+    confirmBox('Удалить ученика?',`${st.name}. Будут удалены все ответы и оценки этого ученика. Для временного скрытия используйте архив.`,'Удалить',()=>update(endpoint()+'/students/'+st.id,'DELETE',{},'Ученик удалён'))
+  })
   $$('[data-archive]').forEach(b=>b.onclick=()=>{
     const st=byID(b.dataset.archive)
     const action=()=>update(endpoint()+'/students/'+st.id,'PATCH',{name:st.name,archived:!st.archived},st.archived?'Ученик восстановлен':'Ученик в архиве')
@@ -205,26 +308,83 @@ function students() {
   })
 }
 
-function subjects() {
-  content.innerHTML=`<form id="subjects">
-    <h2>Предметы · ${className()}</h2>
-    <div class="options">${data.subjects.map(s=>`<label>
-      <input name="ids" type="checkbox" value="${s.id}" ${s.enabled?'checked':''}>
-      <span>${esc(s.name)}<small>${s.id}</small></span></label>`).join('')}</div>
-    <div class="line toolbar">
-      <input name="add" placeholder="Новый предмет" aria-label="Новый предмет" maxlength="60">
-      <button type="submit" class="btn primary" id="save-subjects">${icon('check')} Сохранить</button>
-    </div>
-    <p class="hint">Ученики видят отмеченные предметы. Для импорта JSON код класса — ${grade}. Коды предметов указаны под названиями.</p>
-  </form>`
-  $('#subjects [name=add]').oninput=e=>{
-    $('#save-subjects').innerHTML=e.target.value.trim()?icon('plus')+' Добавить предмет':icon('check')+' Сохранить'
+const presets={
+  'физика':'physics','информатика':'cs','физическая культура':'pe','физкультура':'pe','алгебра':'algebra',
+  'геометрия':'geometry','математика':'math','русский язык':'russian','литература':'literature','история':'history',
+  'география':'geography','биология':'biology','химия':'chemistry','английский язык':'english','обществознание':'social-studies'
+}
+function suggestCode(name){
+  const text=name.trim().toLowerCase()
+  const latin=['a','b','v','g','d','e','yo','zh','z','i','y','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','shch','','y','','e','yu','ya']
+  return Object.hasOwn(presets,text)?presets[text]:[...text].map(c=>latin['абвгдеёжзийклмнопрстуфхцчшщъыьэюя'.indexOf(c)]??c).join('')
+    .replace(/[^a-z0-9]+/g,'-').slice(0,64).replace(/^-|-$/g,'')
+}
+function subjectForm(s) {
+  const el=modal(s?'Изменить предмет':'Добавить предмет',`<form class="entry-form" id="subject-form">
+    <p>${className()}</p>
+    <label>Название предмета<input name="name" list="examples" value="${esc(s?.name)}" placeholder="Например, Физическая культура" required maxlength="60" autocomplete="off"></label>
+    <datalist id="examples">${Object.keys(presets).map(key=>`<option value="${key[0].toUpperCase()+key.slice(1)}"></option>`).join('')}</datalist>
+    <label>Код на английском<input name="code" required value="${esc(s?.id)}" placeholder="Например, pe" autocomplete="off" pattern="[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,63}" maxlength="64"></label>
+    <small class="hint">Используется при импорте тестов. Латиница, цифры, дефис или подчёркивание.</small>
+    ${s?`<label class="switch"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}>Показывать ученикам</label>`:''}
+    ${errorMessage()}
+    <div class="actions"><button class="btn primary">${s?'Сохранить':'Добавить предмет'}</button></div>
+  </form>`)
+  const form=$('#subject-form',el)
+  const fields=form.elements
+  if(!s){
+    let auto=true
+    fields.name.oninput=()=>{if(auto)fields.code.value=suggestCode(fields.name.value)}
+    fields.code.oninput=()=>{auto=!fields.code.value}
   }
-  $('#subjects').onsubmit=e=>{
+  fields.name.focus()
+  form.onsubmit=e=>{
     e.preventDefault()
-    const fields=new FormData(e.target)
-    update(endpoint()+'/subjects','PUT',{ids:fields.getAll('ids'),add:fields.get('add').trim()},'Предметы сохранены')
+    const value={name:fields.name.value.trim(),id:fields.code.value.trim(),enabled:s?fields.enabled.checked:true}
+    update(endpoint()+'/subjects'+(s?'/'+s.id:''),s?'PATCH':'POST',value,s?'Предмет изменён':'Предмет добавлен')
   }
+}
+function subjects() {
+  content.innerHTML=`<div class="line toolbar"><h2>Предметы · ${className()}</h2>
+    <button class="btn primary" id="new-subject">${icon('plus')} Добавить</button></div>
+    ${data.subjects.map(s=>`<div class="line subject-row">
+      <div><h3>${esc(s.name)}</h3><code>${esc(s.id)}</code>${s.enabled?'':'<small>Скрыт</small>'}</div>
+      <div class="actions">
+        <button class="round" data-subject-edit="${s.id}" title="Изменить предмет" aria-label="Изменить предмет ${esc(s.name)}">${icon('edit',17)}</button>
+        <button class="round danger" data-subject-delete="${s.id}" title="Удалить из класса" aria-label="Удалить из класса ${esc(s.name)}">${icon('trash',17)}</button>
+      </div>
+    </div>`).join('')||'<p class="empty">У этого класса пока нет предметов.</p>'}
+    <p class="hint">Код класса для импорта JSON — ${grade}.</p>`
+  $('#new-subject').onclick=()=>subjectForm()
+  $$('[data-subject-edit]').forEach(b=>b.onclick=()=>subjectForm(subject(b.dataset.subjectEdit)))
+  $$('[data-subject-delete]').forEach(b=>b.onclick=()=>{
+    const s=subject(b.dataset.subjectDelete)
+    const n=data.works.filter(w=>w.subject===s.id).length
+    const warning=n?`Будут удалены тесты (${n}), ответы и оценки. Чтобы сохранить их, скройте предмет в настройках.`:'Другие классы не изменятся.'
+    confirmBox('Удалить предмет?',`${gradeText(grade)} · ${s.name}. ${warning}`,'Удалить',()=>update(endpoint()+'/subjects/'+s.id,'DELETE',{},'Предмет удалён'))
+  })
+}
+function renameWork(w){
+  const el=modal('Переименовать тест',`<form class="entry-form" id="rename">
+    <label>Название теста<input name="title" maxlength="160" value="${esc(w.title)}" required></label>
+    ${errorMessage()}<div class="actions"><button class="btn primary">Сохранить</button></div>
+  </form>`)
+  const form=$('#rename',el)
+  form.elements.title.select()
+  form.onsubmit=e=>{
+    e.preventDefault()
+    update(workPath(w.id),'PATCH',{title:form.elements.title.value},'Тест переименован')
+  }
+}
+function removeClass(){
+  const id=grade
+  confirmBox('Удалить класс?',`${gradeText(id)}. Безвозвратно удалятся ученики (${data.students.length}), предметы (${data.subjects.length}), тесты (${data.works.length}) и все ответы с оценками.`,'Удалить класс',async()=>{
+    await request(endpoint(),'DELETE',{})
+    try{sessionStorage.removeItem('test-draft-'+id)}catch{}
+    grade=0
+    await init()
+    toast('Класс удалён')
+  })
 }
 
 function openBuilder(){
@@ -253,12 +413,20 @@ function works() {
     <input type="file" accept=".json,application/json" id="file" hidden>
   </div>
   ${workList.map(w=>`<div class="line work-row">
-    <div><h3>${esc(w.title)}</h3><p>${esc(subject(w.subject).name)} · ${countTasks(w.total)} · ${levels[w.mode]}</p>
+    <div><h3>${esc(w.title)}</h3><p>${esc(subject(w.subject).name)} · ${countTasks(w.total)}${difficulty(w)}</p>
     <small>${!subject(w.subject).enabled?'Предмет скрыт':w.published?'Доступен':'Закрыт'}</small></div>
     <div class="actions"><button class="btn subtle" data-review="${w.id}">${icon('book')} Решения</button>
-      <button class="btn subtle" data-publish="${w.id}">${w.published?'Закрыть':'Открыть'}</button></div>
+      <button class="btn subtle" data-publish="${w.id}">${w.published?'Закрыть':'Открыть'}</button>
+      <button class="round" data-rename="${w.id}" title="Переименовать тест" aria-label="Переименовать тест ${esc(w.title)}">${icon('edit',17)}</button>
+      <button class="round danger" data-delete-work="${w.id}" title="Удалить тест" aria-label="Удалить тест ${esc(w.title)}">${icon('trash',17)}</button></div>
   </div>`).join('')||'<p class="empty">Работ пока нет.</p>'}
   `
+  $$('[data-rename]').forEach(b=>b.onclick=()=>renameWork(data.works.find(w=>w.id===b.dataset.rename)))
+  $$('[data-delete-work]').forEach(b=>b.onclick=()=>{
+    const w=data.works.find(w=>w.id===b.dataset.deleteWork)
+    const count=data.progress.filter(p=>p.work===w.id).length
+    confirmBox('Удалить тест?',`«${w.title}». Удалятся все попытки (${count}) и оценки. Чтобы сохранить их, закройте тест.`,'Удалить',()=>update(workPath(w.id),'DELETE',{},'Тест удалён'))
+  })
   $$('[data-review]').forEach(b=>b.onclick=()=>review(data.works.find(w=>w.id===b.dataset.review)))
   $$('[data-publish]').forEach(b=>b.onclick=()=>{
     const w=data.works.find(w=>w.id===b.dataset.publish)
@@ -278,10 +446,11 @@ function works() {
     e.target.value=''
     if(!file)return
     try{
-      if(file.size>1048576)throw new Error('Файл больше 1 МиБ')
+      if(file.size>12*1048576)throw new Error('Файл больше 12 МиБ')
       const a=JSON.parse(await file.text())
       if(!a?.title||!classes.some(c=>c.id===a.grade)||!Array.isArray(a.questions))throw new Error('Проверьте название, класс и список заданий')
-      const sub=subject(a.subject)
+      const room=a.grade===grade?data:await request('teacher/classes/'+a.grade)
+      const sub=room.subjects.find(s=>s.id===a.subject)
       if(!sub)throw new Error('Неизвестный код предмета. Проверьте раздел «Предметы».')
       confirmBox('Загрузить работу?',`${a.title} · ${gradeText(a.grade)} · ${sub.name} · ${countTasks(a.questions.length)}. Работа сразу появится у класса, если предмет включён.`,'Загрузить',async()=>{
         const result=await request('teacher/works','POST',a)
@@ -293,7 +462,7 @@ function works() {
 }
 
 function drawGrades(){
-  $('#grades').innerHTML=classes.map(c=>`<button data-grade="${c.id}" aria-label="${esc(gradeText(c.id))}" aria-pressed="${c.id===grade}">${esc(c.name)}</button>`).join('')+
+  $('#grades').innerHTML=classes.map(c=>`<button data-grade="${c.id}" class="${c.name.length>3?'long':''}" aria-label="${esc(gradeText(c.id))}" aria-pressed="${c.id===grade}">${esc(c.name)}</button>`).join('')+
     `<button id="new-class">${icon('plus',17)} Класс</button>`
   $$('[data-grade]').forEach(b=>b.onclick=()=>changeGrade(+b.dataset.grade))
   $('#new-class').onclick=addClass
@@ -317,6 +486,7 @@ function addClass(){
       const row=await request('teacher/classes','POST',{name:form.elements.name.value,copyFrom:+form.elements.copyFrom.value})
       await refreshClasses()
       drawGrades()
+      $('#sections').hidden=false
       section='students'
       el.close()
       await changeGrade(row.id)
@@ -329,7 +499,15 @@ function addClass(){
 async function init(){
   try{
     await refreshClasses()
+    if(!classes.some(c=>c.id===grade))grade=classes[0]?.id||0
     drawGrades()
+    $('#sections').hidden=!grade
+    if(!grade){
+      data=null
+      clearTimeout(pinTimer)
+      content.innerHTML='<p class="empty">Добавьте первый класс.</p>'
+      return
+    }
     await changeGrade(grade)
   }catch(error){
     content.innerHTML='<button id="retry" class="btn subtle">Повторить загрузку классов</button>'
@@ -339,6 +517,8 @@ async function init(){
 }
 $('#sections').innerHTML=Object.entries(sections).map(([key,title])=>`<button data-section="${key}">${title}</button>`).join('')
 $$('[data-section]').forEach(b=>b.onclick=()=>select(b.dataset.section))
+$('#sections').insertAdjacentHTML('beforeend',`<button id="delete-class" disabled title="Удалить класс" aria-label="Удалить класс">${icon('trash',19)}</button>`)
+$('#delete-class').onclick=removeClass
 $('.console h1').insertAdjacentHTML('afterbegin',sprite())
 $('#connect').insertAdjacentHTML('afterbegin',icon('qr'))
 let networks=[], chosenAddress=''
@@ -349,6 +529,7 @@ function setNetworks(points) {
   if($('dialog[open] .projector'))showBoard()
 }
 async function checkNetworks(){
+  if(!signedIn)return
   try {setNetworks(await request('teacher/networks'))}
   catch {$('#connection').textContent='Нет связи с сервером'}
 }
@@ -359,11 +540,22 @@ function showBoard(){
     <div class="network-choice">${buttons}</div>
     <strong class="board-ip">${esc(selected.address)}</strong>
     <p>${selected.fallback?'Порт 80 занят. Введите адрес вместе с портом.':'Введите в адресную строку браузера'}</p>
-    <img src="/api/teacher/qr.png?address=${encodeURIComponent(selected.address)}" width="360" height="360" alt="QR-код для входа">`:
+    <img class="qr" width="360" height="360" alt="QR-код для входа">`:
     '<p>Подключитесь к Wi-Fi или включите мобильный хотспот. Адрес появится автоматически, если сервер запущен без флага -local.</p>'}</div>`)
+  const img=$('.qr',el)
+  if(img)request('teacher/qr.png?address='+encodeURIComponent(selected.address)).then(blob=>{
+    if(!img.isConnected)return
+    const url=URL.createObjectURL(blob)
+    img.onload=img.onerror=()=>URL.revokeObjectURL(url)
+    img.src=url
+  }).catch(error=>{img.alt=error.message})
   $$('[data-lan]',el).forEach(btn=>btn.onclick=()=>{chosenAddress=btn.dataset.lan;showBoard()})
 }
-$('#connect').onclick=()=>{showBoard();checkNetworks()}
+$('#connect').onclick=()=>{
+  if(revealed.size){revealed.clear();students()}
+  showBoard()
+  checkNetworks()
+}
 setInterval(()=>{if(!document.hidden)checkNetworks()},3500)
 $('#backup').insertAdjacentHTML('afterbegin',icon('save',17))
 $('#backup').onclick=async e=>{
@@ -376,6 +568,5 @@ $('#backup').onclick=async e=>{
   finally{btn.disabled=false}
 }
 select('journal')
-init()
 setInterval(()=>{if(!document.hidden&&section==='journal'&&!$('#modal').open)load(true)},12000)
 window.addEventListener('focus',()=>{if(section==='journal'&&!$('#modal').open)load(true)})

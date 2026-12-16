@@ -1,12 +1,13 @@
+import { picture, theory, taskView, bindSlider } from './materials.js'
 import { $, $$, esc, icon, levels, gradeText, modal, request } from './ui.js'
 
 const keyFor = grade => 'test-draft-' + grade
 const newQuestion = (kind='choice',level=3) => ({
   kind,level,topic:'',text:'',solution:'',options:['',''],correct:-1,
-  numeric:'',unit:'',tolerance:'',short:''
+  min:'0',max:'100',step:'1',image:'',alt:'',numeric:'',unit:'',tolerance:'',short:''
 })
 function fresh(grade,subject) {
-  return {id:'test-'+crypto.randomUUID(),grade,subject,title:'',note:'',mode:3,questions:[newQuestion()]}
+  return {id:'test-'+crypto.randomUUID(),grade,subject,title:'',note:'',mode:3,theory:[],questions:[newQuestion()]}
 }
 export function loadDraft(grade) {
   try {return JSON.parse(sessionStorage.getItem(keyFor(grade)))} catch {return null}
@@ -17,7 +18,86 @@ function option(value,label,selected) {
 function levelList(value,max){
   return levels.slice(1,max+1).map((l,i)=>option(i+1,l,value)).join('')
 }
-function fields(q,i,mode) {
+function pictureField(b) {
+  return `<div class="media-control">
+    <label class="pick-image">${icon('image',18)} ${b.image?'Заменить рисунок':'Добавить рисунок'}
+      <input type="file" class="sr" accept="image/png,image/jpeg,image/webp" data-upload>
+    </label>
+    ${b.image?`<button type="button" data-unset>Убрать</button>
+      ${picture(b)}
+      <label>Описание рисунка<input data-field="alt" maxlength="240" value="${esc(b.alt)}" placeholder="Что изображено на рисунке"></label>`:''}
+  </div>`
+}
+async function encodePhoto(file) {
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1048576)throw new Error('Выберите PNG, JPEG или WebP до 20 Мбайт.')
+  let img
+  try{img=await createImageBitmap(file)}catch{throw new Error('Не удалось прочитать рисунок.')}
+  try{
+    const canvas=document.createElement('canvas')
+    const ctx=canvas.getContext('2d')
+    for(const edge of [1600,1280,960,720]){
+      const scale=Math.min(1,edge/Math.max(img.width,img.height))
+      canvas.width=Math.max(1,Math.round(img.width*scale))
+      canvas.height=Math.max(1,Math.round(img.height*scale))
+      ctx.fillStyle='#fff'
+      ctx.fillRect(0,0,canvas.width,canvas.height)
+      ctx.drawImage(img,0,0,canvas.width,canvas.height)
+      if(file.type==='image/png'){
+        const png=canvas.toDataURL('image/png')
+        if(png.length<360000)return png
+      }
+      const jpg=canvas.toDataURL('image/jpeg',.88)
+      if(jpg.length<690000)return jpg
+    }
+    throw new Error('Рисунок слишком большой. Выберите изображение поменьше.')
+  }finally{img.close()}
+}
+function readingFields(b,i,n){
+  return `<fieldset class="builder-question theory-card" data-reading="${i}">
+    <div class="line question-line"><h3>Теория ${i+1}</h3>
+      <div class="actions">
+        <button type="button" class="round" data-move="-1" aria-label="Выше" ${i?'':'disabled'}>${icon('back',16)}</button>
+        <button type="button" class="round" data-move="1" aria-label="Ниже" ${i+1===n?'disabled':''}>${icon('arrow',16)}</button>
+        <button type="button" class="round" data-remove aria-label="Убрать блок">${icon('close',17)}</button>
+      </div>
+    </div>
+    <label>Заголовок<input data-field="title" required maxlength="120" value="${esc(b.title)}" placeholder="Например, Как работает цикл"></label>
+    <label>Материал<textarea data-field="text" rows="4" maxlength="8000" placeholder="Определение, формула или пример">${esc(b.text)}</textarea></label>
+    ${pictureField(b)}
+  </fieldset>`
+}
+function preview(doc){
+  const view=document.createElement('dialog')
+  view.className='preview'
+  view.setAttribute('aria-label','Предпросмотр теста')
+  view.innerHTML=`<div class="line"><h2>${esc(doc.title||'Предпросмотр')}</h2>
+    <button class="round" data-end aria-label="Закрыть предпросмотр">${icon('close')}</button></div>
+    ${theory(doc.theory)}<section id="question"></section>
+    <div class="actions steps"><button class="btn subtle prev">${icon('back')} Назад</button><button class="btn primary next"></button></div>`
+  document.body.append(view)
+  let i=0
+  const samples=doc.questions.map(()=>'')
+  const prev=$('.prev',view),next=$('.next',view)
+  function show(){
+    const q=doc.questions[i]
+    const root=$('#question',view)
+    root.innerHTML=taskView(q,samples[i],i,samples.length,doc.note)
+    if(q.range)bindSlider(root,q,samples[i],v=>samples[i]=v)
+    const input=$('.answer',root)
+    if(input)input.oninput=()=>samples[i]=input.value
+    $$('.choices input',root).forEach(el=>el.onchange=()=>samples[i]=q.options[+el.value])
+    prev.disabled=i===0
+    next.textContent=i===samples.length-1?'К редактору':'Дальше'
+    view.scrollTop=0
+  }
+  prev.onclick=()=>{i--;show()}
+  next.onclick=()=>{if(i===samples.length-1)view.close();else{i++;show()}}
+  $('[data-end]',view).onclick=()=>view.close()
+  view.onclose=()=>view.remove()
+  show()
+  view.showModal()
+}
+function fields(q,i) {
   return `<fieldset class="builder-question" data-index="${i}">
     <legend class="sr">Вопрос ${i+1}</legend>
     <div class="line question-line">
@@ -29,11 +109,11 @@ function fields(q,i,mode) {
       </div>
     </div>
     <div class="pair">
-      <label>Тип ответа<select data-field="kind">${option('choice','Выбор варианта',q.kind)}${option('number','Число',q.kind)}${option('text','Короткий текст',q.kind)}</select></label>
-      ${mode===6?`<label>Уровень вопроса<select data-field="level">${levelList(q.level,5)}</select></label>`:''}
+      <label>Тип ответа<select data-field="kind">${option('choice','Выбор варианта',q.kind)}${option('number','Число',q.kind)}${option('text','Короткий текст',q.kind)}${option('slider','Ползунок',q.kind)}</select></label>
       <label>Тема<input data-field="topic" value="${esc(q.topic)}" placeholder="Необязательно" maxlength="120"></label>
     </div>
     <label>Условие<textarea data-field="text" placeholder="Что нужно решить или выбрать?" rows="2" maxlength="4000" required>${esc(q.text)}</textarea></label>
+    ${pictureField(q)}
     ${answerFields(q,i)}
     <details ${q.solution?'open':''}><summary>Решение для учителя</summary>
       <textarea data-field="solution" placeholder="Разбор ответа" aria-label="Решение" rows="2" maxlength="4000">${esc(q.solution)}</textarea>
@@ -41,7 +121,9 @@ function fields(q,i,mode) {
   </fieldset>`
 }
 function answerFields(q,i) {
-  if(q.kind==='number')return `<div class="numeric-fields">
+  if(q.kind==='number'||q.kind==='slider')return `${q.kind==='slider'?`<div class="numeric-fields scale-fields">
+    ${['min','max','step'].map((key,i)=>`<label>${['Минимум','Максимум','Шаг'][i]}<input data-field="${key}" inputmode="decimal" maxlength="16" value="${esc(q[key]??[0,100,1][i])}" required></label>`).join('')}
+  </div>`:''}<div class="numeric-fields">
     <label>Ответ<input data-field="numeric" maxlength="48" inputmode="decimal" value="${esc(q.numeric)}" placeholder="Число" required></label>
     <label>Единица<input data-field="unit" maxlength="20" value="${esc(q.unit)}" placeholder="Например, кг"></label>
     <label>Погрешность ±<input data-field="tolerance" maxlength="24" inputmode="decimal" value="${esc(q.tolerance)}" placeholder="0"></label>
@@ -59,8 +141,9 @@ function answerFields(q,i) {
 
 function questionForServer(q,i,mode) {
   const invalid=msg=>{throw Object.assign(new Error('Вопрос '+(i+1)+'. '+msg),{index:i})}
-  const result={topic:q.topic.trim()||'Вопрос '+(i+1),level:mode===6?q.level:mode,text:q.text.trim(),solution:q.solution.trim()}
+  const result={topic:q.topic.trim()||'Вопрос '+(i+1),level:mode,text:q.text.trim(),solution:q.solution.trim()}
   if(!result.text)invalid('Укажите условие.')
+  if(q.image){result.image=q.image;result.alt=q.alt?.trim()||''}
   if(q.kind==='choice'){
     result.options=q.options.map(s=>s.trim())
     if(result.options.some(s=>!s)||new Set(result.options).size!==result.options.length)
@@ -78,6 +161,20 @@ function questionForServer(q,i,mode) {
     if(!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(result.answer))invalid('Ответ должен быть числом.')
     if(!/^(\d+(\.\d*)?|\.\d+)$/.test(tol))invalid('Погрешность должна быть неотрицательным числом.')
     result.tolerance=Number(tol)
+    if(q.kind==='slider'){
+      const ticks=['min','max','step'].map((k,j)=>{
+        const raw=(q[k]??String([0,100,1][j])).replace(',','.').replace('−','-').trim()
+        if(!/^[+-]?(\d+(\.\d{0,4})?|\.\d{1,4})$/.test(raw)||Math.abs(+raw)>1e6)
+          invalid('Границы и шаг — числа до миллиона, не более 4 знаков после запятой.')
+        return Math.round(+raw*10000)
+      })
+      const [lo,hi,step]=ticks
+      const val=Math.round(+result.answer*10000)
+      if(step<=0||hi<=lo||(hi-lo)%step||(hi-lo)/step>1000)invalid('Выберите положительный шаг, который делит диапазон без остатка. Максимум 1000 шагов.')
+      if(val<lo||val>hi||(val-lo)%step||Math.abs(val/10000-Number(result.answer))>1e-10)invalid('Ответа нет на этой шкале.')
+      result.format='slider'
+      result.range={min:lo/10000,max:hi/10000,step:step/10000}
+    }
   }
   return result
 }
@@ -85,6 +182,8 @@ function questionForServer(q,i,mode) {
 export function buildTest(grade,subjects,subject,onSave) {
   const draft=loadDraft(grade)
   const doc=draft||fresh(grade,subject)
+  doc.theory??=[]
+  if(!levels[doc.mode])doc.mode=doc.questions[0]?.level||3
   if(!subjects.some(s=>s.id===doc.subject))doc.subject=''
   const dlg=modal('Новый тест · '+gradeText(grade),`<form id="builder" autocomplete="off">
     <div class="editor-body">
@@ -93,11 +192,16 @@ export function buildTest(grade,subjects,subject,onSave) {
         <label>Предмет<select name="subject" required>
           ${option('','Выберите предмет',doc.subject)}
           ${subjects.map(s=>option(s.id,s.name,doc.subject)).join('')}</select></label>
-        <label>Сложность<select name="mode">${levelList(doc.mode,6)}</select></label>
+        <label>Сложность<select name="mode">${levelList(doc.mode,5)}</select></label>
       </div>
       <details ${doc.note?'open':''}><summary>Общее условие для всех вопросов</summary>
         <textarea name="note" rows="2" maxlength="1300" aria-label="Общее условие">${esc(doc.note)}</textarea>
       </details>
+      <div id="readings"></div>
+      <div class="builder-tools">
+        <button type="button" id="add-reading">${icon('book',17)} Добавить теорию</button>
+        <button type="button" id="preview-test">${icon('eye',18)} Предпросмотр</button>
+      </div>
       <div id="questions"></div>
     </div>
     <div class="editor-foot">
@@ -117,9 +221,10 @@ export function buildTest(grade,subjects,subject,onSave) {
   const form=$('#builder',dlg)
   const error=$('.error',form)
   const questions=$('#questions')
+  const readings=$('#readings')
   const status=$('#draft-status')
   const submit=$('[type=submit]',form)
-  let saving=false
+  let saving=false, uploads=0
   status.textContent=draft?'Черновик восстановлен':''
   function remember() {
     error.hidden=true
@@ -128,10 +233,14 @@ export function buildTest(grade,subjects,subject,onSave) {
       status.textContent='Черновик в этой вкладке'
     }catch{status.textContent='Черновик не сохранён'}
   }
+  function redrawTheory(){
+    readings.innerHTML=doc.theory.map((b,i)=>readingFields(b,i,doc.theory.length)).join('')
+    $('#add-reading').disabled=doc.theory.length>=20
+  }
   function redraw(index) {
-    if(index===undefined) questions.innerHTML=doc.questions.map((q,i)=>fields(q,i,doc.mode)).join('')
-    else questions.children[index].outerHTML=fields(doc.questions[index],index,doc.mode)
-    const cards=$$('.builder-question',form)
+    if(index===undefined) questions.innerHTML=doc.questions.map((q,i)=>fields(q,i)).join('')
+    else questions.children[index].outerHTML=fields(doc.questions[index],index)
+    const cards=$$('.builder-question',questions)
     cards.forEach((card,i)=>{
       $('[data-move="1"]',card).disabled=i===cards.length-1
       $('[data-remove]',card).disabled=cards.length===1
@@ -146,6 +255,13 @@ export function buildTest(grade,subjects,subject,onSave) {
   function onEdit(e){
     const input=e.target
     const key=input.dataset
+    if('upload'in key)return
+    const reading=input.closest('[data-reading]')
+    if(reading){
+      doc.theory[+reading.dataset.reading][key.field]=input.value
+      remember()
+      return
+    }
     const card=input.closest('[data-index]')
     if(!card) {
       if(!['title','mode','note','subject'].includes(input.name))return
@@ -162,13 +278,59 @@ export function buildTest(grade,subjects,subject,onSave) {
     remember()
   }
   form.oninput=onEdit
+  function blockFor(el){
+    const card=el.closest('[data-reading],[data-index]')
+    const reading='reading'in card.dataset
+    const list=reading?doc.theory:doc.questions
+    const i=+(card.dataset.reading??card.dataset.index)
+    return {reading,list,i,block:list[i]}
+  }
+  form.onchange=async e=>{
+    const el=e.target
+    if(!el.hasAttribute('data-upload')||!el.files.length)return
+    const {reading,block,list}=blockFor(el)
+    uploads++
+    submit.disabled=true
+    status.textContent='Обработка рисунка…'
+    try{
+      block.image=await encodePhoto(el.files[0])
+      if(!form.isConnected||!list.includes(block))return
+      if(reading)redrawTheory()
+      else redraw(list.indexOf(block))
+      remember()
+    }catch(err){error.textContent=err.message;error.hidden=false;status.textContent=''}
+    finally{uploads--;submit.disabled=uploads>0;el.value=''}
+  }
   form.onkeydown=e=>{
     if(e.key==='Enter' && e.target.tagName==='INPUT')e.preventDefault()
   }
   form.onclick=e=>{
     const btn=e.target.closest('button')
     if(!btn||btn.disabled||btn.type==='submit'||saving)return
-    if(btn.id==='append-question'){
+    if(btn.id==='preview-test'){
+      try{preview(payload())}catch(err){showIssue(err)}
+      return
+    }else if(btn.id==='add-reading'){
+      doc.theory.push({title:'',text:'',image:'',alt:''})
+      redrawTheory()
+      $('input',readings.lastElementChild).focus()
+    }else if(btn.hasAttribute('data-unset')){
+      const {reading,block,i}=blockFor(btn)
+      block.image=''
+      block.alt=''
+      if(reading)redrawTheory()
+      else redraw(i)
+    }else if(btn.closest('[data-reading]')){
+      const {list,i,block}=blockFor(btn)
+      if(btn.hasAttribute('data-remove')){
+        if((block.title||block.text||block.image)&&!window.confirm('Убрать блок теории?'))return
+        list.splice(i,1)
+      }else if(btn.dataset.move){
+        list.splice(i,1)
+        list.splice(i+Number(btn.dataset.move),0,block)
+      }else return
+      redrawTheory()
+    }else if(btn.id==='append-question'){
       const prev=doc.questions.at(-1)
       doc.questions.push(newQuestion(prev.kind,prev.level))
       redraw()
@@ -191,7 +353,7 @@ export function buildTest(grade,subjects,subject,onSave) {
         redraw()
         focusQuestion(next)
       }else if('remove'in key){
-        if((q.text||q.options.some(Boolean)||q.numeric||q.short)&&!window.confirm('Убрать этот вопрос?'))return
+        if((q.text||q.image||q.options.some(Boolean)||q.numeric||q.short)&&!window.confirm('Убрать этот вопрос?'))return
         doc.questions.splice(i,1)
         redraw()
       }else if('addOption'in key){
@@ -208,6 +370,22 @@ export function buildTest(grade,subjects,subject,onSave) {
     }
     remember()
   }
+  function payload(){
+    if(uploads)throw new Error('Дождитесь обработки рисунков.')
+    const result={...doc,title:doc.title.trim(),questions:doc.questions.map((q,i)=>questionForServer(q,i,doc.mode))}
+    result.theory=doc.theory.map((b,i)=>{
+      if(!b.title.trim()||(!b.text.trim()&&!b.image))throw Object.assign(new Error('Теория '+(i+1)+'. Укажите заголовок и добавьте текст или рисунок.'),{reading:i})
+      return {title:b.title.trim(),text:b.text.trim(),image:b.image,alt:b.alt.trim()}
+    })
+    if(new Blob([JSON.stringify(result)]).size>12*1048576)throw new Error('Тест больше 12 Мбайт. Уменьшите число рисунков.')
+    return result
+  }
+  function showIssue(err){
+    error.textContent=err.message
+    error.hidden=false
+    if(err.index!==undefined)questions.children[err.index].scrollIntoView({block:'start'})
+    if(err.reading!==undefined)readings.children[err.reading].scrollIntoView({block:'start'})
+  }
   form.onsubmit=async e=>{
     e.preventDefault()
     if(saving)return
@@ -215,18 +393,17 @@ export function buildTest(grade,subjects,subject,onSave) {
     submit.disabled=true
     error.hidden=true
     try{
-      const payload={...doc,title:doc.title.trim(),questions:doc.questions.map((q,i)=>questionForServer(q,i,doc.mode))}
-      if(!payload.title)throw new Error('Введите название теста.')
-      await request('teacher/works','POST',payload)
+      const result=payload()
+      if(!result.title)throw new Error('Введите название теста.')
+      await request('teacher/works','POST',result)
       try{sessionStorage.removeItem(keyFor(grade))}catch{}
       dlg.close()
-      await onSave(payload)
+      await onSave(result)
     }catch(err){
-      error.textContent=err.message
-      error.hidden=false
-      if(err.index!==undefined)questions.children[err.index].scrollIntoView({block:'start'})
+      showIssue(err)
     }finally{saving=false;submit.disabled=false}
   }
+  redrawTheory()
   redraw()
   form.elements.title.focus()
 }
