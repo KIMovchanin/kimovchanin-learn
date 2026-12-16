@@ -4,8 +4,18 @@ export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[c])
 export const levels = ['', 'Супер просто', 'Легко', 'Средне', 'Сложно', 'Супер сложно', 'По возрастанию']
-export const classes = Array.from({length: 8}, (_, i) => i + 4)
-export const gradeText = n => n + '-й класс'
+export const classes = []
+export const classLabel = n => classes.find(c=>c.id===n)?.name ?? String(n)
+export function gradeText(n) {
+  const text=classLabel(n)
+  if(/^\d+$/.test(text))return text+'-й класс'
+  return /^\d+[a-zа-яё]$/iu.test(text)?text+' класс':text
+}
+export async function refreshClasses() {
+  const list=await request('classes')
+  list.sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}))
+  classes.splice(0,classes.length,...list)
+}
 export const countTasks = n => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'задача'
   : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'задачи' : 'задач')
 export const dateText = t => new Date(t).toLocaleString('ru-RU', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})

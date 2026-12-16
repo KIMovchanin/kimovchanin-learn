@@ -1,30 +1,33 @@
--- Applied only on a new database, never on top of an edited roster.
+CREATE TABLE classes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    name_key TEXT NOT NULL UNIQUE
+);
+INSERT INTO classes VALUES
+    (4,'4','4'), (5,'5','5'), (6,'6','6'), (7,'7','7'),
+    (8,'8','8'), (9,'9','9'), (10,'10','10'), (11,'11','11');
+
 CREATE TABLE students (
     id TEXT PRIMARY KEY,
-    grade INTEGER NOT NULL CHECK(grade BETWEEN 4 AND 11),
+    grade INTEGER NOT NULL REFERENCES classes(id),
     name TEXT NOT NULL,
     archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
     UNIQUE(grade, name)
 );
-CREATE TABLE subjects (
+CREATE TABLE IF NOT EXISTS subjects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
 );
 CREATE TABLE class_subjects (
-    grade INTEGER NOT NULL CHECK(grade BETWEEN 4 AND 11),
+    grade INTEGER NOT NULL REFERENCES classes(id),
     subject TEXT NOT NULL REFERENCES subjects(id),
     PRIMARY KEY (grade, subject)
 );
-INSERT INTO subjects VALUES
-    ('physics','Физика'), ('cs','Информатика'),
-    ('algebra','Алгебра'), ('geometry','Геометрия');
-INSERT INTO class_subjects VALUES
-    (7,'physics'), (7,'cs'), (8,'physics'), (8,'cs'),
-    (8,'algebra'), (8,'geometry'), (9,'physics'), (9,'cs');
+
 
 CREATE TABLE works (
     id TEXT PRIMARY KEY,
-    grade INTEGER NOT NULL CHECK(grade BETWEEN 4 AND 11),
+    grade INTEGER NOT NULL REFERENCES classes(id),
     subject TEXT NOT NULL REFERENCES subjects(id),
     title TEXT NOT NULL,
     total INTEGER NOT NULL CHECK(total > 0),
@@ -49,4 +52,4 @@ CREATE TABLE attempts (
         OR (submitted IS NOT NULL AND mark IS NOT NULL AND correct IS NOT NULL))
 );
 CREATE INDEX attempts_work ON attempts(work);
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

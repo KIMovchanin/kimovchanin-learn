@@ -15,64 +15,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
 )
-
-func selectLAN(preferred string) (*net.IPNet, error) {
-	if preferred != "" && net.ParseIP(preferred).To4() == nil {
-		return nil, errors.New("укажите локальный IPv4 через -ip")
-	}
-	var route string
-	// UDP connect only asks the OS for its preferred route. No packets are sent.
-	if c, err := net.Dial("udp4", "192.0.2.1:80"); err == nil {
-		route = c.LocalAddr().(*net.UDPAddr).IP.String()
-		c.Close()
-	}
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	var best *net.IPNet
-	bestScore := -1
-	for _, nic := range ifaces {
-		if nic.Flags&net.FlagUp == 0 || nic.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, _ := nic.Addrs()
-		for _, addr := range addrs {
-			n, ok := addr.(*net.IPNet)
-			if !ok || n.IP.To4() == nil || !n.IP.IsPrivate() {
-				continue
-			}
-			if preferred != "" {
-				if n.IP.String() == preferred {
-					return n, nil
-				}
-				continue
-			}
-			score := 0
-			if n.IP.String() == route {
-				score += 10
-			}
-			name := strings.ToLower(nic.Name)
-			if strings.Contains(name, "wi-fi") || strings.Contains(name, "wlan") {
-				score += 3
-			}
-			if strings.HasPrefix(name, "ethernet") {
-				score++
-			}
-			if score > bestScore {
-				best = n
-				bestScore = score
-			}
-		}
-	}
-	if preferred != "" {
-		return nil, errors.New("указанный локальный адрес не найден")
-	}
-	return best, nil
-}
 
 func openBrowser(address string) {
 	var cmd *exec.Cmd
@@ -90,7 +34,7 @@ func openBrowser(address string) {
 }
 
 func run() error {
-	port := flag.Int("port", 8080, "порт сервера")
+	port := flag.Int("port", 80, "порт входа учеников (по умолчанию 80)")
 	local := flag.Bool("local", false, "только на этом компьютере")
 	ip := flag.String("ip", "", "IPv4 школьной сети (по умолчанию выбор автоматический)")
 	executable, err := os.Executable()
@@ -120,8 +64,8 @@ func run() error {
 				return errors.New("проверьте JSON со списками классов")
 			}
 			for grade, names := range classes {
-				if grade < 4 || grade > 11 {
-					return errors.New("классы должны быть в диапазоне 4–11")
+				if err = s.requireClass(grade); err != nil {
+					return err
 				}
 				n, err := s.addStudents(grade, names)
 				if err != nil {
@@ -136,17 +80,18 @@ func run() error {
 	if *port < 1 || *port > 65535 {
 		return errors.New("неверный порт")
 	}
-	var network *net.IPNet
-	if !*local {
-		network, err = selectLAN(*ip)
-		if err != nil {
-			return err
-		}
+	if *ip != "" && (net.ParseIP(*ip).To4() == nil || !net.ParseIP(*ip).IsPrivate()) {
+		return errors.New("укажите IPv4 локальной сети через -ip")
 	}
-	loopback := net.JoinHostPort("127.0.0.1", strconv.Itoa(*port))
+	// Keep the teacher panel on its original loopback address.
+	adminPort := *port
+	if adminPort == 80 {
+		adminPort = 8080
+	}
+	loopback := net.JoinHostPort("127.0.0.1", strconv.Itoa(adminPort))
 	teacher, err := net.Listen("tcp4", loopback)
 	if err != nil {
-		return fmt.Errorf("порт %d занят или недоступен — %w", *port, err)
+		return fmt.Errorf("порт учителя %d занят или недоступен — %w", adminPort, err)
 	}
 	defer teacher.Close()
 	s, err := openSchool(*data)
@@ -159,47 +104,46 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	errs := make(chan error, 2)
-	var servers []*http.Server
-	serve := func(l net.Listener, admin bool) {
-		server := &http.Server{Handler: s.handler(admin, l.Addr().String(), network), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 75 * time.Second, MaxHeaderBytes: 16384}
-		servers = append(servers, server)
-		go func() { errs <- server.Serve(l) }()
-	}
-	if network != nil {
-		address := net.JoinHostPort(network.IP.String(), strconv.Itoa(*port))
-		lan, err := net.Listen("tcp4", address)
-		if err != nil {
-			return fmt.Errorf("не удалось открыть адрес для учеников — %w", err)
-		}
-		defer lan.Close()
-		s.lanURL = "http://" + address + "/"
-		serve(lan, false)
-	}
-	serve(teacher, true)
 	adminURL := "http://" + loopback + "/admin"
 	fmt.Println("\n  Панель учителя   ", adminURL)
-	if s.lanURL != "" {
-		fmt.Println("  Вход учеников    ", s.lanURL)
+	lans := lanManager{school: s, port: *port, sites: make(map[string]*site)}
+	if !*local {
+		lans.scan(*ip)
+		if len(lans.sites) == 0 {
+			fmt.Println("  Ожидание Wi-Fi или точки доступа…")
+		}
 	} else {
-		fmt.Println("  Доступ по сети выключен. Подключитесь к школьной сети и перезапустите сервер.")
+		fmt.Println("  Вход по сети выключен.")
 	}
+	server := httpServer(s.handler(true, loopback, nil))
+	errs := make(chan error, 1)
+	go func() { errs <- server.Serve(teacher) }()
 	fmt.Println("  Локальные данные ", s.dir, "\n\n  Для остановки нажмите Ctrl+C.")
 	if *browser {
 		openBrowser(adminURL)
 	}
-	select {
-	case <-ctx.Done():
-	case err = <-errs:
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+running:
+	for {
+		select {
+		case <-ticker.C:
+			if !*local {
+				lans.scan(*ip)
+			}
+		case <-ctx.Done():
+			break running
+		case err = <-errs:
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			}
+			break running
 		}
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, server := range servers {
-		_ = server.Shutdown(shutdown)
-	}
+	lans.shutdown(shutdown)
+	_ = server.Shutdown(shutdown)
 	return err
 }
 func main() {

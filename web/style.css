@@ -122,6 +122,27 @@ button.tile { transition:background-color .16s,color .16s,transform .16s,box-sha
 .grade { height:clamp(116px,min(12vw,17.5vh),168px); display:grid; place-items:center; background-color:#1b1c20a8 }
 .number { display:flex; gap:.135em; font-size:clamp(45px,min(4.25vw,7vh),67px); color:#f6f6f8 }
 .digit { height:1em; width:auto }
+.grade { min-width:0 }
+.section-name { font-size:clamp(31px,3.8vw,56px); font-weight:590; letter-spacing:-.05em; padding:16px 11px; max-width:100%; overflow-wrap:anywhere; line-height:1.03 }
+.section-name.long { font-size:clamp(16px,1.65vw,24px); letter-spacing:-.025em }
+.grade:has(.section-name.long) { height:auto; min-height:100% }
+.grade-grid:has(.grade:nth-child(9)) .grade { min-height:105px }
+.grade-grid:has(.grade:nth-child(9)) .number { font-size:clamp(32px,3.45vw,52px) }
+.home:has(.grade:nth-child(9)) h1 { text-shadow:0 2px 16px #090a0c }
+@media(min-width:601px) {
+  .home:has(.grade:nth-child(9)) h1 { font-size:clamp(42px,4.5vw,68px); margin-bottom:32px }
+  .grade-grid:has(.grade:nth-child(9):last-child) { grid-template-columns:repeat(3,minmax(0,1fr)); max-width:680px; margin:auto }
+  .grade-grid:has(.grade:nth-child(10):last-child) { grid-template-columns:repeat(5,minmax(0,1fr)) }
+  .home:has(.grade:nth-child(10):last-child) .number { font-size:clamp(26px,3.15vw,47px) }
+}
+.class-name { overflow-wrap:anywhere; text-align:right }
+.grade-grid:has(.grade:nth-child(13)) .grade { height:auto; min-height:118px }
+@media(max-width:600px) {
+  .grade-grid:has(.grade:nth-child(9)) .grade { min-height:78px }
+  .grade-grid:has(.grade:nth-child(13)) .grade { min-height:78px }
+  .grade-grid:has(.grade:nth-child(9)) .grade:last-child:nth-child(odd) { grid-column:1 / -1; width:calc((100% - 11px)/2); justify-self:center }
+  .section-name { font-size:34px }
+}
 .pixel-arrow { width:14px; position:absolute; right:18px; top:18px; color:#ffffff66; transition:transform .18s }
 .btn,.round,.back,.profile,.start {
   display:inline-flex; align-items:center; justify-content:center; gap:10px; font-size:16px; font-weight:500;

@@ -23,6 +23,7 @@ var decimal = regexp.MustCompile(`^[+-]?([0-9]+([.,][0-9]*)?|[.,][0-9]+)$`)
 
 // Only these fields are served to students. Never serialize a Question there.
 type Task struct {
+	Format  string   `json:"format,omitempty"`
 	Topic   string   `json:"topic"`
 	Text    string   `json:"text"`
 	Level   int      `json:"level"`
@@ -70,6 +71,9 @@ func (q Question) check(answer string) (valid, correct bool) {
 	if answer == "" {
 		return true, false
 	}
+	if q.Format == "text" {
+		return label(answer, 250), strings.EqualFold(normalize(answer), normalize(q.Answer))
+	}
 	if len(q.Options) > 0 {
 		for _, o := range q.Options {
 			if answer == o {
@@ -101,7 +105,7 @@ func label(s string, max int) bool {
 }
 
 func (a Assignment) validate() error {
-	if !identifier.MatchString(a.ID) || !identifier.MatchString(a.Subject) || a.Grade < 4 || a.Grade > 11 || !label(a.Title, 160) || len(a.Note) > 4096 {
+	if !identifier.MatchString(a.ID) || !identifier.MatchString(a.Subject) || a.Grade < 1 || !label(a.Title, 160) || len(a.Note) > 4096 {
 		return errors.New("проверьте код работы, класс, предмет и название")
 	}
 	if a.Mode < 1 || a.Mode > 6 || len(a.Questions) < 1 || len(a.Questions) > 100 {
@@ -114,6 +118,9 @@ func (a Assignment) validate() error {
 		}
 		if q.Level < 1 || q.Level > 5 || (a.Mode != 6 && q.Level != a.Mode) {
 			return bad("уровень должен быть от 1 до 5 и соответствовать режиму")
+		}
+		if q.Format != "" && (q.Format != "text" || len(q.Options) > 0 || q.Tolerance != 0 || q.Unit != "") {
+			return bad("для короткого текста используйте только формат text без вариантов, единицы и погрешности")
 		}
 		if len(q.Options) > 0 {
 			if len(q.Options) < 2 || len(q.Options) > 8 || q.Unit != "" || q.Tolerance != 0 {
@@ -136,6 +143,9 @@ func (a Assignment) validate() error {
 
 // Immutable IDs prevent old attempts silently acquiring new grading rules.
 func (s *school) importWork(a Assignment) (bool, error) {
+	if err := s.requireClass(a.Grade); err != nil {
+		return false, err
+	}
 	if err := a.validate(); err != nil {
 		return false, invalid(err.Error())
 	}

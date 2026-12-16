@@ -21,9 +21,9 @@ var schema string
 var errNoRows = sql.ErrNoRows
 
 type school struct {
-	db     *sql.DB
-	dir    string
-	lanURL string
+	db       *sql.DB
+	dir      string
+	networks connections
 }
 type Student struct {
 	ID       string `json:"id"`
@@ -92,24 +92,62 @@ func openSchool(dir string) (*school, error) {
 	return s, nil
 }
 
+const initialSubjects = `
+INSERT INTO subjects VALUES
+    ('physics','Физика'), ('cs','Информатика'),
+    ('algebra','Алгебра'), ('geometry','Геометрия');
+INSERT INTO class_subjects VALUES
+    (7,'physics'), (7,'cs'), (8,'physics'), (8,'cs'),
+    (8,'algebra'), (8,'geometry'), (9,'physics'), (9,'cs');
+`
+
+// Version 1 restricted class identifiers to 4..11 using CHECK constraints.
+// Rebuild all four related tables in one transaction, including their indexes.
+const oldTables = `
+ALTER TABLE attempts RENAME TO previous_attempts;
+ALTER TABLE works RENAME TO previous_works;
+ALTER TABLE students RENAME TO previous_students;
+ALTER TABLE class_subjects RENAME TO previous_subjects;
+DROP INDEX work_class;
+DROP INDEX attempts_work;
+`
+const moveData = `
+INSERT INTO students SELECT * FROM previous_students ORDER BY rowid;
+INSERT INTO class_subjects SELECT * FROM previous_subjects;
+INSERT INTO works SELECT * FROM previous_works ORDER BY rowid;
+INSERT INTO attempts SELECT * FROM previous_attempts;
+DROP TABLE previous_attempts;
+DROP TABLE previous_works;
+DROP TABLE previous_students;
+DROP TABLE previous_subjects;
+`
+
 func (s *school) migrate() error {
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	var script string
+	switch version {
+	case 0:
+		script = schema + initialSubjects
+	case 1:
+		if _, err := s.backup(); err != nil {
+			return fmt.Errorf("резервная копия перед обновлением — %w", err)
+		}
+		script = oldTables + schema + moveData
+	case 2:
+		return nil
+	default:
+		return fmt.Errorf("версия базы %d новее программы", version)
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var version int
-	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+	if _, err = tx.Exec(script); err != nil {
 		return err
-	}
-	switch version {
-	case 0:
-		if _, err = tx.Exec(schema); err != nil {
-			return err
-		}
-	case 1:
-	default:
-		return fmt.Errorf("версия базы %d новее программы", version)
 	}
 	return tx.Commit()
 }

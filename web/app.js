@@ -1,10 +1,11 @@
-import { $, $$, esc, request, icon, pixels, sprite, pencil, levels, classes, gradeText, countTasks, dateText, toast, confirmBox } from './ui.js'
+import { $, $$, esc, request, icon, pixels, sprite, pencil, levels, classes, refreshClasses, gradeText, countTasks, dateText, toast, confirmBox } from './ui.js'
 
 const app = $('#app')
 const digits = [
   ['.#####.','##...##','##...##','##...##','##...##','##...##','##...##','##...##','.#####.'],
   ['..##.','.###.','####.','..##.','..##.','..##.','..##.','..##.','#####'],
-  null,null,
+  ['.#####.','##...##','.....##','....##.','...##..','..##...','.##....','##.....','#######'],
+  ['######.','.....##','.....##','....##.','..####.','.....##','.....##','.....##','######.'],
   ['....##.','...###.','..####.','.##.##.','##..##.','#######','....##.','....##.','....##.'],
   ['#######','##.....','##.....','######.','.....##','.....##','.....##','##...##','.#####.'],
   ['..####.','.##....','##.....','######.','##...##','##...##','##...##','##...##','.#####.'],
@@ -12,7 +13,15 @@ const digits = [
   ['.#####.','##...##','##...##','##...##','.#####.','##...##','##...##','##...##','.#####.'],
   ['.#####.','##...##','##...##','##...##','.######','.....##','.....##','....##.','.####..']
 ]
-const pixelNumber = n => [...String(n)].map(d => pixels(digits[d], 'digit')).join('')
+const sectionLetters = {
+  А:['..###..','.##.##.','##...##','##...##','#######','##...##','##...##','##...##','##...##'],
+  Б:['#######','##.....','##.....','######.','##...##','##...##','##...##','##...##','######.'],
+  В:['######.','##...##','##...##','##...##','######.','##...##','##...##','##...##','######.'],
+  Г:['#######','##.....','##.....','##.....','##.....','##.....','##.....','##.....','##.....'],
+  Д:['...#####.','..##..##.','..##..##.','..##..##.','..##..##.','.##...##.','#########','##.....##','##.....##'],
+  Е:['#######','##.....','##.....','##.....','######.','##.....','##.....','##.....','#######']
+}
+const pixelNumber = n => [...String(n)].map(d => pixels(digits[d]||sectionLetters[d], 'digit')).join('')
 const arrow = pixels(['.######','....###','...####','..##.##','.##..##','##...##','#......'], 'pixel-arrow')
 const subjectsArt = {
   physics: ['.......####..','......####...','.....####....','....####.....','...####......','..#####......','.###########.','.....######..','.....#####...','....#####....','....####.....','...###.......','...##........','..#..........'],
@@ -34,7 +43,7 @@ const render = (title, page, html) => {
 }
 function profile(student) {
   return `<button class="profile" data-home title="Сменить ученика">
-    <span><strong>${esc(student.name)}</strong><small>${gradeText(student.grade)}</small></span>
+    <span><strong>${esc(student.name)}</strong><small>${esc(gradeText(student.grade))}</small></span>
     ${icon('exit',18)}<span class="sr">Сменить ученика</span></button>`
 }
 const header = (student,label) => `<header class="line"><button class="back" data-back>${icon('back')}<span>${esc(label)}</span></button>${profile(student)}</header>`
@@ -42,15 +51,16 @@ function home() {
   render('Выберите класс','home',`<section class="home">
     <div class="mascot">${sprite()}</div>
     <h1>Выберите класс</h1>
-    <div class="grade-grid">${classes.map(n=>`<button class="tile grade" aria-label="${gradeText(n)}" data-grade="${n}">
-      <span class="number">${pixelNumber(n)}</span>${arrow}</button>`).join('')}</div>
+    <div class="grade-grid">${classes.map(({id,name})=>`<button class="tile grade" aria-label="${esc(gradeText(id))}" data-grade="${id}">
+      ${/^\d{1,2}[АБВГДЕ]?$/.test(name)?`<span class="number">${pixelNumber(name)}</span>`:
+        `<span class="section-name ${name.length>4?'long':''}">${esc(name)}</span>`}${arrow}</button>`).join('')}</div>
   </section>`)
 }
 function roster(grade,students) {
   students.sort((a,b)=>a.name.localeCompare(b.name,'ru'))
   render('Кто вы?','roster',`<section class="roster">
     <header class="line"><button class="back" data-back>${icon('back')} Классы</button>
-      <span class="class-name">${gradeText(grade)}</span></header>
+      <span class="class-name">${esc(gradeText(grade))}</span></header>
     <h1>Кто вы?</h1>
     ${students.length>8?`<label class="search">${icon('search')}<input type="search" placeholder="Найти по имени" aria-label="Поиск по имени" maxlength="120"></label>`:''}
     <div class="names">${students.map((s,i)=>`<button class="tile name" data-person="${esc(s.id)}">
@@ -123,7 +133,10 @@ async function navigate(next, how='push') {
     }
     if(current!==nav)return
     let draw
-    if(!next.grade) draw=home
+    if(!next.grade) {
+      await refreshClasses()
+      draw=home
+    }
     else if(!next.person){
       const people=await request('classes/'+next.grade)
       draw=()=>roster(next.grade,people)
@@ -150,6 +163,8 @@ async function navigate(next, how='push') {
       route={}
       history.replaceState({token,route},'')
       home()
+    } else if(!classes.length){
+      render('Подключение','home','<section class="home"><p class="empty">Не удалось загрузить классы.</p><button class="btn primary" data-home>Повторить</button></section>')
     } else if(how==='pop')history.pushState({token,route},'')
     toast(error.message)
   } finally {
@@ -215,7 +230,7 @@ function exercise(student,subject,data) {
     status.disabled=!retry
     if(retry && window.innerWidth<800)status.scrollIntoView({block:'nearest'})
   }
-  const formatOK=(q,s)=>q.options||!s.trim()||/^[+−-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s.trim())
+  const formatOK=(q,s)=>q.format==='text'||q.options||!s.trim()||/^[+−-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s.trim())
   const invalid=()=>questions.findIndex((q,i)=>!formatOK(q,answers[i]))
   const filled=()=>answers.filter(a=>a.trim()).length
   function updateMap() {
@@ -290,7 +305,7 @@ function exercise(student,subject,data) {
       ${q.options?`<fieldset class="choices"><legend class="sr">Выберите ответ</legend>
         ${q.options.map((o,i)=>`<label><input type="radio" name="choice" value="${i}" ${answers[position]===o?'checked':''}><span>${esc(o)}</span></label>`).join('')}
         </fieldset>`:`<label class="answer-field"><span class="sr">Ваш ответ ${esc(q.unit)}</span>
-        <input class="answer" inputmode="decimal" autocomplete="off" placeholder="Ваш ответ" maxlength="48" value="${esc(answers[position])}">
+        <input class="answer" inputmode="${q.format==='text'?'text':'decimal'}" autocomplete="off" placeholder="Ваш ответ" maxlength="${q.format==='text'?'250':'48'}" value="${esc(answers[position])}">
         <span>${esc(q.unit)}</span></label>
         <span class="format-hint">Введите число, например 2,5</span>`}`
     $$('.choices input').forEach(el=>el.onchange=()=>{

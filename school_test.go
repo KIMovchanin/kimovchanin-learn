@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -116,7 +117,7 @@ func TestStudentBoundary(t *testing.T) {
 	if !json.Valid([]byte(b)) || strings.Contains(b, "123.5") || strings.Contains(b, "secret") || strings.Contains(b, `"answer":`) {
 		t.Fatal("exposed the key or invalid JSON")
 	}
-	for _, path := range []string{"/admin", "/teacher.js", "/api/teacher/classes/9", "/data/school.sqlite", "/api/teacher/works/demo"} {
+	for _, path := range []string{"/admin", "/teacher.js", "/builder.js", "/api/teacher/networks", "/api/teacher/classes/9", "/data/school.sqlite", "/api/teacher/works/demo"} {
 		run("GET", path, "", ip, 404)
 	}
 	run("GET", path, "", "192.168.2.1", 403)
@@ -125,4 +126,89 @@ func TestStudentBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("GET", path, "", ip, 404)
+}
+
+func TestSeparateClasses(t *testing.T) {
+	s, student := testSchool(t)
+	c, err := s.addClass("9 а", 9)
+	if err != nil || c.Name != "9А" || c.ID == 9 {
+		t.Fatal(c, err)
+	}
+	if _, err = s.addClass("9А", 0); err == nil {
+		t.Fatal("duplicate class")
+	}
+	subjects, err := s.subjects(c.ID, false)
+	if err != nil || len(subjects) != 2 {
+		t.Fatal(subjects, err)
+	}
+	if _, err = s.addStudents(c.ID, []string{"Тест"}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := s.roster(c.ID, false)
+	if err != nil || len(people) != 1 || people[0].ID == student {
+		t.Fatal(people, err)
+	}
+	a := Assignment{ID: "named", Grade: c.ID, Subject: "cs", Title: "Тест", Mode: 1, Questions: []Question{
+		{Task: Task{Topic: "Термины", Text: "Напишите термин", Format: "text", Level: 1}, Answer: "Системный блок"},
+	}}
+	if _, err = s.importWork(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = readAttempt(s.db, student, a.ID, false); err != errNoRows {
+		t.Fatal("test visible in another class", err)
+	}
+	p, err := s.save(people[0].ID, "named", Draft{Answers: []string{"  сИстемный   Блок   "}, Submit: true})
+	if err != nil || p.Mark != 5 {
+		t.Fatal(p, err)
+	}
+}
+
+func TestWiFiAndHotspot(t *testing.T) {
+	if classify("Local Area Connection* 2", "Microsoft Wi-Fi Direct Virtual Adapter #2", true, "192.168.137.1") != "Хотспот" ||
+		classify("Wi-Fi", "Wireless LAN", true, "192.168.1.22") != "Wi-Fi" ||
+		classify("Ethernet 2", "VirtualBox Host-Only Ethernet Adapter", false, "192.168.56.1") != "" {
+		t.Fatal("wrong adapter selection")
+	}
+	s, _ := testSchool(t)
+	ip, subnet, _ := net.ParseCIDR("192.168.137.1/24")
+	h := s.handler(false, net.JoinHostPort(ip.String(), "80"), subnet)
+	for _, host := range []string{"192.168.137.1", "192.168.137.1:80"} {
+		req := httptest.NewRequest("GET", "http://"+host+"/api/classes/9", nil)
+		req.RemoteAddr = "192.168.137.34:35512"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatal("plain IP not accepted", host, w.Code)
+		}
+	}
+	// Exercise the same listener lifecycle without changing host network settings.
+	tmp, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := tmp.Addr().(*net.TCPAddr).Port
+	tmp.Close()
+	m := lanManager{s, port, map[string]*site{}}
+	defer m.shutdown(t.Context())
+	testLAN := func(label, address string) classroomLAN {
+		return classroomLAN{label, &net.IPNet{IP: net.ParseIP(address), Mask: net.CIDRMask(8, 32)}}
+	}
+	home, hotspot := testLAN("Wi-Fi", "127.0.0.1"), testLAN("Хотспот", "127.0.0.2")
+	for _, step := range [][]classroomLAN{{home}, {home, hotspot}, {hotspot}, nil} {
+		m.refresh(step)
+		points := s.networks.list()
+		if len(points) != len(step) {
+			t.Fatalf("%d point(s) for %d interfaces", len(points), len(step))
+		}
+		for _, p := range points {
+			resp, err := http.Get(p.URL + "api/classes/9")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Fatal(p.URL, resp.StatusCode)
+			}
+		}
+	}
 }

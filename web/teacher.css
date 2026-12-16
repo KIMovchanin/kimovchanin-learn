@@ -4,7 +4,12 @@ main { align-items:start; padding-top:clamp(30px,7vh,84px) }
 .console h1 .sprite { width:44px; color:var(--lime) }
 a.btn { text-decoration:none; color:var(--ink) }
 .console header .actions { flex:none }
-#grades { display:grid; grid-template-columns:repeat(8,1fr); gap:10px; margin:44px 0 20px }
+#grades { display:flex; flex-wrap:wrap; gap:10px; margin:36px 0 20px }
+#grades button { flex:1 1 78px; max-width:210px; padding:8px }
+#grades #new-class { flex-basis:112px; display:flex; align-items:center; justify-content:center; gap:6px; font-weight:460; font-size:17px; color:var(--lime); white-space:nowrap }
+.entry-form label { display:block; margin:18px 0; color:var(--muted) }
+.entry-form label input,.entry-form label select { display:block; margin-top:9px; color:var(--ink) }
+.error { color:#ff898d }
 #grades button { background:#222328b0; backdrop-filter:blur(14px); min-height:60px; border:1px solid var(--border); border-radius:15px; font-size:25px; font-weight:500; letter-spacing:-.035em }
 #grades button:hover { border-color:var(--lime) }
 #grades button[aria-pressed=true] { color:#121316; background:var(--lime); border-color:var(--lime) }
@@ -73,9 +78,13 @@ dialog:has(.review) { width:min(800px,94vw) }
 dialog:has(.projector) { width:min(690px,92vw); background:#191a1e }
 dialog:has(.projector)::backdrop { background:#090a0c }
 .projector { text-align:center }
-.projector img { width:min(100%,44svh,360px); height:auto; margin:24px auto; display:block; border-radius:16px; image-rendering:pixelated }
-.projector strong { font-size:clamp(20px,3vw,38px); letter-spacing:-.035em; user-select:all; color:var(--lime) }
-.projector p { margin:14px 0 6px }
+.network-choice { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:15px auto 20px }
+.network { border:1px solid var(--border); border-radius:12px; padding:10px 18px; font-weight:500 }
+.network[aria-pressed=true] { background:var(--lime); color:#101113; border-color:var(--lime) }
+.network:only-child { background:none; color:var(--pink); border:0; padding:0; pointer-events:none }
+.projector img { width:min(100%,40svh,360px); height:auto; margin:22px auto 0; display:block; border-radius:16px; image-rendering:pixelated }
+.projector strong { display:block; font-size:clamp(24px,7vw,72px); line-height:1.1; letter-spacing:-.045em; user-select:all; font-variant-numeric:tabular-nums; color:var(--lime) }
+.projector p { margin:10px 0 0 }
 @media(max-width:940px) {
   .console>header { flex-direction:column; align-items:flex-start; gap:24px }
   .result-row { grid-template-columns:minmax(0,1fr) 136px 120px 48px 18px; gap:9px }
@@ -87,6 +96,8 @@ dialog:has(.projector)::backdrop { background:#090a0c }
   .console h1 .sprite { width:32px }
   #grades { gap:5px; margin:28px 0 14px }
   #grades button { font-size:19px; min-height:48px; border-radius:11px }
+  #grades button { flex-basis:50px; padding:5px }
+  #grades #new-class { font-size:15px; flex-basis:90px }
   .console>header .actions { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:8px }
   .admin-panel { padding:0 15px 22px; border-radius:18px }
   #sections { gap:10px; justify-content:space-between; margin-bottom:20px }
@@ -113,4 +124,69 @@ dialog:has(.projector)::backdrop { background:#090a0c }
   #sections { gap:6px }
   .console>header .actions { justify-content:space-between }
   #connect svg { display:none }
+  #grades button { flex-basis:16% }
+  #grades #new-class { flex-basis:25% }
+}
+
+dialog:has(#builder) {
+  width:min(860px,95vw); height:min(950px,94svh); max-height:94svh; padding:0;
+  background:#18191e; scrollbar-color:#47484d #16171a; scroll-padding:84px 0 94px;
+}
+dialog:has(#builder)>.line { position:sticky; top:0; z-index:2; padding:14px 26px; background:#1e1f24; border-bottom:1px solid var(--border) }
+dialog:has(#builder) h2 { font-size:24px }
+.editor-body { padding:24px 26px }
+#builder label { display:flex; flex-direction:column; gap:7px; min-width:0; color:#c7c8d1; font-size:14px }
+#builder input,#builder textarea,#builder select { color:var(--ink); padding:11px 13px; border-radius:10px }
+#builder textarea { display:block }
+#builder .pair,.numeric-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:15px }
+#builder .pair:has(>label:nth-child(3)),.numeric-fields { grid-template-columns:repeat(3,minmax(0,1fr)) }
+#builder summary,#builder small { font-size:14px; color:var(--muted) }
+#builder details { margin-top:16px }
+#builder details[open] summary { margin-bottom:10px }
+.builder-question { border:1px solid var(--border); border-radius:16px; background:#212227; padding:15px 20px 19px; margin-top:18px; min-width:0 }
+.question-line h3 { color:var(--lime) }
+.question-line .round { min-height:34px; min-width:34px; padding:7px }
+.question-line [data-move] svg { transform:rotate(90deg) }
+.builder-question>label { margin-top:15px }
+.builder-question .options-hint { font-size:14px; margin:15px 0 8px }
+.choice-row { display:grid; grid-template-columns:22px 1fr 28px; align-items:center; gap:10px; margin-top:8px }
+.choice-row [type=radio] { accent-color:var(--lime); height:18px; width:18px; cursor:pointer; margin:0 }
+.choice-row:has(:checked) [data-option] { border-color:var(--lime) }
+.choice-row button { display:grid; place-items:center; color:#ccc; height:38px }
+.choice-row button:disabled { visibility:hidden }
+[data-add-option] { display:flex; gap:6px; color:var(--lime); align-items:center; padding:11px 0 0 30px; font-size:15px }
+#append-question { border:1px solid #ffffff24 }
+.editor-foot { position:sticky; bottom:0; z-index:1; background:#1e1f24; border-top:1px solid var(--border); padding:14px 26px }
+.editor-foot p.error { margin:0 0 12px }
+.editor-foot .draft-info { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+#discard { color:#ff85c8; font-size:14px }
+.editor-foot .primary { flex:none }
+@media(max-width:700px){
+  .test-bar { flex-wrap:wrap }
+  .test-bar .actions { flex-wrap:wrap; gap:8px }
+  .test-bar .actions .btn { font-size:13px; padding-inline:9px }
+  .test-bar .actions .btn svg { width:15px }
+  dialog:has(#builder) { width:100%; max-width:100%; height:100svh; max-height:100svh; border-radius:0; border:none }
+  dialog:has(#builder)>.line,.editor-body,.editor-foot { padding:12px 14px }
+  dialog:has(#builder) h2 { font-size:20px }
+  .builder-question { padding:12px }
+  #builder .pair:has(>label:nth-child(3)) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .pair label:nth-child(3) { grid-column:1/-1 }
+  #builder .pair,.numeric-fields { gap:10px }
+  #builder label,#builder small { font-size:13px }
+  #builder input,#builder select { padding-inline:8px }
+  #builder select { font-size:15px }
+  .numeric-fields { grid-template-columns:1fr 1fr }
+  .numeric-fields label:last-child { grid-column:1/-1 }
+  .editor-foot>.line { flex-wrap:wrap; gap:8px }
+  .editor-foot .draft-info { justify-content:space-between; width:100%; gap:8px }
+  .editor-foot .actions { width:100%; justify-content:space-between; flex-wrap:nowrap }
+  .editor-foot .actions .btn { padding-inline:12px }
+  .editor-foot .primary { padding-inline:12px }
+}
+@media(max-width:390px){
+  .test-bar .actions .btn svg,.editor-foot .primary svg { display:none }
+  .test-bar .actions { flex:none; max-width:100% }
+  .test-bar .actions .btn { font-size:12px; padding-inline:7px }
+  .editor-foot .actions .btn { padding-inline:9px }
 }

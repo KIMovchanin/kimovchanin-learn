@@ -64,11 +64,14 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
-func byGrade(fn func(int, *http.Request) (any, error)) http.HandlerFunc {
+func (s *school) byGrade(fn func(int, *http.Request) (any, error)) http.HandlerFunc {
 	return api(func(r *http.Request) (any, error) {
 		n, err := strconv.Atoi(r.PathValue("grade"))
-		if err != nil || n < 4 || n > 11 {
-			return nil, invalid("Нужен класс с 4-го по 11-й")
+		if err != nil {
+			return nil, invalid("Нужен код класса")
+		}
+		if err = s.requireClass(n); err != nil {
+			return nil, err
 		}
 		return fn(n, r)
 	})
@@ -93,7 +96,8 @@ func (s *school) handler(local bool, host string, network *net.IPNet) http.Handl
 	for _, file := range []string{"app.js", "ui.js", "style.css", "assets/glass.webp", "assets/icon.svg", "assets/golos-latin.woff2", "assets/golos-cyrillic.woff2", "assets/OFL.txt"} {
 		mux.HandleFunc("GET /"+file, static(file))
 	}
-	mux.HandleFunc("GET /api/classes/{grade}", byGrade(func(g int, _ *http.Request) (any, error) { return s.roster(g, false) }))
+	mux.HandleFunc("GET /api/classes", api(func(_ *http.Request) (any, error) { return s.classes() }))
+	mux.HandleFunc("GET /api/classes/{grade}", s.byGrade(func(g int, _ *http.Request) (any, error) { return s.roster(g, false) }))
 	mux.HandleFunc("GET /api/students/{student}", api(s.dashboard))
 	mux.HandleFunc("GET /api/students/{student}/works/{work}", api(s.exercise))
 	mux.HandleFunc("PUT /api/students/{student}/works/{work}", api(func(r *http.Request) (any, error) {
@@ -116,7 +120,8 @@ func (s *school) handler(local bool, host string, network *net.IPNet) http.Handl
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		remote, _, _ := net.SplitHostPort(r.RemoteAddr)
 		addr := net.ParseIP(remote)
-		allowed := r.Host == host && network != nil && network.Contains(addr)
+		matches := r.Host == host || (strings.HasSuffix(host, ":80") && r.Host == strings.TrimSuffix(host, ":80"))
+		allowed := matches && network != nil && network.Contains(addr)
 		if local {
 			_, port, _ := net.SplitHostPort(host)
 			allowed = addr.IsLoopback() && (r.Host == host || r.Host == "localhost:"+port)
@@ -169,13 +174,24 @@ func (s *school) exercise(r *http.Request) (any, error) {
 func (s *school) teacherRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin", static("admin.html"))
 	m.HandleFunc("GET /teacher.js", static("teacher.js"))
+	m.HandleFunc("GET /builder.js", static("builder.js"))
 	m.HandleFunc("GET /teacher.css", static("teacher.css"))
+	m.HandleFunc("GET /api/teacher/networks", api(func(_ *http.Request) (any, error) { return s.networks.list(), nil }))
 	m.HandleFunc("GET /api/teacher/qr.png", func(w http.ResponseWriter, r *http.Request) {
-		if s.lanURL == "" {
+		points := s.networks.list()
+		address := r.URL.Query().Get("address")
+		var target string
+		for _, p := range points {
+			if address == "" || address == p.Address {
+				target = p.URL
+				break
+			}
+		}
+		if target == "" {
 			http.NotFound(w, r)
 			return
 		}
-		b, err := qrcode.Encode(s.lanURL, qrcode.Medium, 360)
+		b, err := qrcode.Encode(target, qrcode.Medium, 360)
 		if err != nil {
 			http.Error(w, "QR", 500)
 			return
@@ -183,8 +199,18 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(b)
 	})
-	m.HandleFunc("GET /api/teacher/classes/{grade}", byGrade(s.classroom))
-	m.HandleFunc("POST /api/teacher/classes/{grade}/students", byGrade(func(g int, r *http.Request) (any, error) {
+	m.HandleFunc("POST /api/teacher/classes", api(func(r *http.Request) (any, error) {
+		var input struct {
+			Name     string `json:"name"`
+			CopyFrom int    `json:"copyFrom"`
+		}
+		if err := decode(r, &input); err != nil {
+			return nil, err
+		}
+		return s.addClass(input.Name, input.CopyFrom)
+	}))
+	m.HandleFunc("GET /api/teacher/classes/{grade}", s.byGrade(s.classroom))
+	m.HandleFunc("POST /api/teacher/classes/{grade}/students", s.byGrade(func(g int, r *http.Request) (any, error) {
 		var input struct {
 			Names []string `json:"names"`
 		}
@@ -194,7 +220,7 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 		n, err := s.addStudents(g, input.Names)
 		return response{"added": n}, err
 	}))
-	m.HandleFunc("PATCH /api/teacher/classes/{grade}/students/{student}", byGrade(func(g int, r *http.Request) (any, error) {
+	m.HandleFunc("PATCH /api/teacher/classes/{grade}/students/{student}", s.byGrade(func(g int, r *http.Request) (any, error) {
 		var input struct {
 			Name     string `json:"name"`
 			Archived bool   `json:"archived"`
@@ -204,7 +230,7 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 		}
 		return nil, s.editStudent(g, r.PathValue("student"), input.Name, input.Archived)
 	}))
-	m.HandleFunc("PUT /api/teacher/classes/{grade}/subjects", byGrade(func(g int, r *http.Request) (any, error) {
+	m.HandleFunc("PUT /api/teacher/classes/{grade}/subjects", s.byGrade(func(g int, r *http.Request) (any, error) {
 		var input struct {
 			IDs []string `json:"ids"`
 			Add string   `json:"add"`
@@ -303,5 +329,10 @@ func (s *school) classroom(g int, _ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return response{"students": people, "subjects": subjects, "works": works, "progress": progress, "lan": s.lanURL}, nil
+	points := s.networks.list()
+	var primary string
+	if len(points) > 0 {
+		primary = points[0].URL
+	}
+	return response{"students": people, "subjects": subjects, "works": works, "progress": progress, "lan": primary, "networks": points}, nil
 }

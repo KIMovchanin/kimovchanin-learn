@@ -1,7 +1,9 @@
-import { $, $$, esc, request, icon, sprite, pencil, levels, countTasks, dateText, classes, gradeText, toast, modal, confirmBox } from './ui.js'
+import { buildTest, loadDraft } from './builder.js'
+import { $, $$, esc, request, icon, sprite, pencil, levels, countTasks, dateText, classes, refreshClasses, classLabel, gradeText, toast, modal, confirmBox } from './ui.js'
 
 const content=$('#content')
-const sections = {journal:'Журнал', students:'Ученики', subjects:'Предметы', works:'Работы'}
+const sections = {journal:'Журнал', students:'Ученики', subjects:'Предметы', works:'Тесты'}
+let workSubject=''
 let grade=9, section='journal', selected='', data=null, loadID=0, busy=false
 const endpoint=()=>`teacher/classes/${grade}`
 const workPath=id=>'teacher/works/'+id
@@ -9,7 +11,7 @@ const subject=id=>data.subjects.find(s=>s.id===id)
 const roster=()=>data.students.filter(p=>!p.archived)
 const activeWork=()=>data.works.find(w=>w.id===selected)||data.works[0]
 const progress=(id,work)=>data.progress.find(p=>p.work===work&&p.student===id)
-const className=()=>gradeText(grade)
+const className=()=>esc(gradeText(grade))
 const errorMessage=()=>'<p class="error" role="alert" hidden></p>'
 
 function showError(err) {
@@ -36,7 +38,7 @@ async function load(quiet=false) {
     const d=await request(endpoint())
     if(id!==loadID)return
     d.students.sort((a,b)=>a.name.localeCompare(b.name,'ru'))
-    $('#connection').textContent=d.lan||'Только на этом компьютере'
+    setNetworks(d.networks)
     if(quiet&&(section!=='journal'||$('#modal').open||busy||JSON.stringify(data)===JSON.stringify(d)))return
     data=d
     draw()
@@ -52,6 +54,7 @@ async function load(quiet=false) {
 function changeGrade(g) {
   grade=g
   selected=''
+  workSubject=''
   data=null
   $$('#grades button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.grade===g?'true':'false'))
   content.innerHTML='<p class="empty">Загрузка…</p>'
@@ -73,8 +76,8 @@ async function update(path,method,body,message){
 function journal() {
   const w=activeWork()
   if(!w) {
-    content.innerHTML=`<p class="empty">В этом классе пока нет работ.</p><button class="btn subtle" id="add-work">${icon('plus')} Добавить работу</button>`
-    $('#add-work').onclick=()=>select('works')
+    content.innerHTML=`<p class="empty">В этом классе пока нет работ.</p><button class="btn subtle" id="add-work">${icon('plus')} Создать тест</button>`
+    $('#add-work').onclick=openBuilder
     return
   }
   selected=w.id
@@ -110,7 +113,7 @@ function exportCSV(w,people) {
   const rows=[['Класс','ФИО','Предмет','Работа','Отвечено','Верно','Всего','Оценка','Сдано']]
   for(const st of people){
     const p=progress(st.id,w.id)
-    rows.push([grade,st.name,subject(w.subject).name,w.title,p?.filled??0,p?.submitted?p.correct:'',w.total,p?.mark||'',p?.submitted?new Date(p.submitted).toLocaleString('ru-RU'):''])
+    rows.push([classLabel(grade),st.name,subject(w.subject).name,w.title,p?.filled??0,p?.submitted?p.correct:'',w.total,p?.mark||'',p?.submitted?new Date(p.submitted).toLocaleString('ru-RU'):''])
   }
   const cell=value=>{
     const v=String(value).replace(/^[\s]*[=+\-@]/,match=>"'"+match)
@@ -210,10 +213,13 @@ function subjects() {
       <span>${esc(s.name)}<small>${s.id}</small></span></label>`).join('')}</div>
     <div class="line toolbar">
       <input name="add" placeholder="Новый предмет" aria-label="Новый предмет" maxlength="60">
-      <button type="submit" class="btn primary">${icon('check')} Сохранить</button>
+      <button type="submit" class="btn primary" id="save-subjects">${icon('check')} Сохранить</button>
     </div>
-    <p class="hint">Ученики видят отмеченные предметы. Для загрузки работ используйте код под названием.</p>
+    <p class="hint">Ученики видят отмеченные предметы. Для импорта JSON код класса — ${grade}. Коды предметов указаны под названиями.</p>
   </form>`
+  $('#subjects [name=add]').oninput=e=>{
+    $('#save-subjects').innerHTML=e.target.value.trim()?icon('plus')+' Добавить предмет':icon('check')+' Сохранить'
+  }
   $('#subjects').onsubmit=e=>{
     e.preventDefault()
     const fields=new FormData(e.target)
@@ -221,19 +227,38 @@ function subjects() {
   }
 }
 
+function openBuilder(){
+  const enabled=data.subjects.filter(s=>s.enabled)
+  if(!enabled.length){select('subjects');toast('Сначала добавьте предмет для этого класса.');return}
+  buildTest(grade,enabled,workSubject || (enabled.length===1?enabled[0].id:''),async a=>{
+    selected=a.id
+    workSubject=a.subject
+    await load()
+    select('works')
+    toast('Тест опубликован')
+  })
+}
+
 function works() {
-  content.innerHTML=`<div class="line toolbar">
-    <h2>${className()}</h2>
-    <button id="import" class="btn primary">${icon('upload')} Загрузить JSON</button>
+  const choices=data.subjects.filter(s=>s.enabled || data.works.some(w=>w.subject===s.id))
+  if(!choices.some(s=>s.id===workSubject))workSubject=''
+  const workList=data.works.filter(w=>!workSubject || w.subject===workSubject)
+  content.innerHTML=`<div class="line toolbar test-bar">
+    <select id="work-subject" aria-label="Фильтр по предмету"><option value="">Все предметы</option>
+    ${choices.map(s=>`<option value="${s.id}" ${s.id===workSubject?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+    <div class="actions">
+      <button id="import" class="btn subtle">${icon('upload')} Загрузить JSON</button>
+      <button id="create-test" class="btn primary">${icon('plus')} ${loadDraft(grade)?'Продолжить тест':'Создать тест'}</button>
+    </div>
     <input type="file" accept=".json,application/json" id="file" hidden>
   </div>
-  ${data.works.map(w=>`<div class="line work-row">
+  ${workList.map(w=>`<div class="line work-row">
     <div><h3>${esc(w.title)}</h3><p>${esc(subject(w.subject).name)} · ${countTasks(w.total)} · ${levels[w.mode]}</p>
-    <small>${!subject(w.subject).enabled?'Предмет скрыт':w.published?'Доступна':'Закрыта'}</small></div>
+    <small>${!subject(w.subject).enabled?'Предмет скрыт':w.published?'Доступен':'Закрыт'}</small></div>
     <div class="actions"><button class="btn subtle" data-review="${w.id}">${icon('book')} Решения</button>
       <button class="btn subtle" data-publish="${w.id}">${w.published?'Закрыть':'Открыть'}</button></div>
   </div>`).join('')||'<p class="empty">Работ пока нет.</p>'}
-  <p class="hint">При загрузке класс и предмет берутся из файла. Черновики закрытых работ сохраняются.</p>`
+  `
   $$('[data-review]').forEach(b=>b.onclick=()=>review(data.works.find(w=>w.id===b.dataset.review)))
   $$('[data-publish]').forEach(b=>b.onclick=()=>{
     const w=data.works.find(w=>w.id===b.dataset.publish)
@@ -241,6 +266,12 @@ function works() {
     if(!w.published)change()
     else confirmBox('Закрыть работу?','Ученики не смогут сохранить новые ответы или сдать работу до повторного открытия.','Закрыть работу',change)
   })
+  $('#work-subject').onchange=e=>{workSubject=e.target.value;works()}
+  $('#create-test').onclick=openBuilder
+  $('#modal').onclose=()=>{
+    const btn=$('#create-test')
+    if(btn)btn.innerHTML=icon('plus')+(loadDraft(grade)?' Продолжить тест':' Создать тест')
+  }
   $('#import').onclick=()=>$('#file').click()
   $('#file').onchange=async e=>{
     const file=e.target.files[0]
@@ -249,7 +280,7 @@ function works() {
     try{
       if(file.size>1048576)throw new Error('Файл больше 1 МиБ')
       const a=JSON.parse(await file.text())
-      if(!a?.title||!classes.includes(a.grade)||!Array.isArray(a.questions))throw new Error('Проверьте название, класс и список заданий')
+      if(!a?.title||!classes.some(c=>c.id===a.grade)||!Array.isArray(a.questions))throw new Error('Проверьте название, класс и список заданий')
       const sub=subject(a.subject)
       if(!sub)throw new Error('Неизвестный код предмета. Проверьте раздел «Предметы».')
       confirmBox('Загрузить работу?',`${a.title} · ${gradeText(a.grade)} · ${sub.name} · ${countTasks(a.questions.length)}. Работа сразу появится у класса, если предмет включён.`,'Загрузить',async()=>{
@@ -261,23 +292,79 @@ function works() {
   }
 }
 
-$('#grades').innerHTML=classes.map(g=>`<button data-grade="${g}" aria-label="${gradeText(g)}">${g}</button>`).join('')
-$$('[data-grade]').forEach(b=>b.onclick=()=>changeGrade(+b.dataset.grade))
+function drawGrades(){
+  $('#grades').innerHTML=classes.map(c=>`<button data-grade="${c.id}" aria-label="${esc(gradeText(c.id))}" aria-pressed="${c.id===grade}">${esc(c.name)}</button>`).join('')+
+    `<button id="new-class">${icon('plus',17)} Класс</button>`
+  $$('[data-grade]').forEach(b=>b.onclick=()=>changeGrade(+b.dataset.grade))
+  $('#new-class').onclick=addClass
+}
+function addClass(){
+  const el=modal('Добавить класс',`<form id="new-room" class="entry-form">
+    <label>Название класса<input name="name" required maxlength="24" placeholder="Например, 7А" autocomplete="off"></label>
+    <label>Скопировать предметы из класса<select name="copyFrom">
+      <option value="0">Начать без предметов</option>
+      ${classes.map(c=>`<option value="${c.id}">${esc(gradeText(c.id))}</option>`).join('')}
+    </select></label>${errorMessage()}
+    <div class="actions"><button class="btn primary">Создать класс</button></div>
+  </form>`)
+  const form=$('#new-room',el)
+  form.elements.name.focus()
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const btn=$('button',form)
+    btn.disabled=true
+    try{
+      const row=await request('teacher/classes','POST',{name:form.elements.name.value,copyFrom:+form.elements.copyFrom.value})
+      await refreshClasses()
+      drawGrades()
+      section='students'
+      el.close()
+      await changeGrade(row.id)
+      select('students')
+      toast('Класс добавлен')
+    }catch(error){showError(error)}
+    finally{btn.disabled=false}
+  }
+}
+async function init(){
+  try{
+    await refreshClasses()
+    drawGrades()
+    await changeGrade(grade)
+  }catch(error){
+    content.innerHTML='<button id="retry" class="btn subtle">Повторить загрузку классов</button>'
+    $('#retry').onclick=init
+    toast(error.message)
+  }
+}
 $('#sections').innerHTML=Object.entries(sections).map(([key,title])=>`<button data-section="${key}">${title}</button>`).join('')
 $$('[data-section]').forEach(b=>b.onclick=()=>select(b.dataset.section))
 $('.console h1').insertAdjacentHTML('afterbegin',sprite())
 $('#connect').insertAdjacentHTML('afterbegin',icon('qr'))
-$('#connect').onclick=()=>{
-  if(!data?.lan) {
-    modal('Локальная сеть недоступна','<p>Подключите компьютер к школьной сети и перезапустите сервер без флага -local.</p>')
-    return
-  }
-  modal('Вход для учеников',`<div class="projector">
-    <img src="/api/teacher/qr.png" width="360" height="360" alt="QR-код для входа">
-    <strong>${esc(data.lan)}</strong>
-    <p>Подключитесь к той же сети и откройте этот адрес в браузере.</p>
-  </div>`)
+let networks=[], chosenAddress=''
+function setNetworks(points) {
+  $('#connection').textContent=points.map(p=>p.label+' · '+p.address).join('   /   ')||'Только на этом компьютере'
+  if(JSON.stringify(points)===JSON.stringify(networks))return
+  networks=points
+  if($('dialog[open] .projector'))showBoard()
 }
+async function checkNetworks(){
+  try {setNetworks(await request('teacher/networks'))}
+  catch {$('#connection').textContent='Нет связи с сервером'}
+}
+function showBoard(){
+  const selected=networks.find(p=>p.address===chosenAddress) || networks[0]
+  const buttons=networks.map(p=>`<button class="network" data-lan="${esc(p.address)}" aria-pressed="${p===selected}">${esc(p.label)}${networks.filter(v=>v.label===p.label).length>1?' · '+esc(p.address):''}</button>`).join('')
+  const el=modal('Вход для учеников',`<div class="projector">${selected?`
+    <div class="network-choice">${buttons}</div>
+    <strong class="board-ip">${esc(selected.address)}</strong>
+    <p>${selected.fallback?'Порт 80 занят. Введите адрес вместе с портом.':'Введите в адресную строку браузера'}</p>
+    <img src="/api/teacher/qr.png?address=${encodeURIComponent(selected.address)}" width="360" height="360" alt="QR-код для входа">`:
+    '<p>Подключитесь к Wi-Fi или включите мобильный хотспот. Адрес появится автоматически, если сервер запущен без флага -local.</p>'}</div>`)
+  $$('[data-lan]',el).forEach(btn=>btn.onclick=()=>{chosenAddress=btn.dataset.lan;showBoard()})
+}
+$('#connect').onclick=()=>{showBoard();checkNetworks()}
+setInterval(()=>{if(!document.hidden)checkNetworks()},3500)
 $('#backup').insertAdjacentHTML('afterbegin',icon('save',17))
 $('#backup').onclick=async e=>{
   const btn=e.currentTarget
@@ -289,6 +376,6 @@ $('#backup').onclick=async e=>{
   finally{btn.disabled=false}
 }
 select('journal')
-changeGrade(grade)
+init()
 setInterval(()=>{if(!document.hidden&&section==='journal'&&!$('#modal').open)load(true)},12000)
 window.addEventListener('focus',()=>{if(section==='journal'&&!$('#modal').open)load(true)})
