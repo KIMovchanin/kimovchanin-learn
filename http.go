@@ -322,6 +322,16 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/teacher/classes/{grade}/subjects/{subject}", s.byGrade(func(g int, r *http.Request) (any, error) {
 		return nil, s.change("DELETE FROM subjects WHERE grade=? AND id=?", g, r.PathValue("subject"))
 	}))
+	m.HandleFunc("POST /api/teacher/works/{work}/copy", api(func(r *http.Request) (any, error) {
+		var body struct {
+			Targets   []copyTarget `json:"targets"`
+			Published bool         `json:"published"`
+		}
+		if err := decode(r, &body); err != nil {
+			return nil, err
+		}
+		return nil, s.copyWork(r.PathValue("work"), body.Targets, body.Published)
+	}))
 	m.HandleFunc("DELETE /api/teacher/works/{work}", api(func(r *http.Request) (any, error) {
 		return nil, s.change("DELETE FROM works WHERE id=?", r.PathValue("work"))
 	}))

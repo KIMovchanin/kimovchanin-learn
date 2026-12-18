@@ -78,6 +78,7 @@ const paths = {
   check: 'M4 12l5 5 11-11', exit:'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
   user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM5 20v-2a7 4 0 0 1 14 0v2',
   save: 'M6 3h10l5 5v13H3V3h3m2 0v6h8V3M7 21v-7h10v7',
+  copy:'M8 8h12v13H8zM15 5V3H3v13h2',
   edit:'m4 16 12-12 4 4-12 12H4zM14 6l4 4',
   archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
   trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',

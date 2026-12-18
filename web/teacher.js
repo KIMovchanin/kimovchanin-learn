@@ -376,6 +376,57 @@ function subjects() {
     confirmBox('Удалить предмет?',`${gradeText(grade)} · ${s.name}. ${warning}`,'Удалить',()=>update(endpoint()+'/subjects/'+s.id,'DELETE',{},'Предмет удалён'))
   })
 }
+function copyWork(w){
+  const rooms=classes.filter(c=>c.id!==grade)
+  const current=subject(w.subject)
+  const el=modal('Дублировать тест',`<form id="copy-work">
+    <p><strong>${esc(w.title)}</strong><br>Копии будут без ответов учеников и оценок.</p>
+    <div class="copy-list">${rooms.map(c=>`<div class="copy-room">
+      <label><input type="checkbox" value="${c.id}"> ${esc(gradeText(c.id))}</label>
+      <select hidden disabled aria-label="Предмет для класса ${esc(c.name)}"></select>
+    </div>`).join('')||'<p>Сначала добавьте ещё один класс.</p>'}</div>
+    <label class="copy-access"><input type="checkbox" name="published" ${w.published?'checked':''}> Сразу открыть копии ученикам</label>
+    ${errorMessage()}<div class="actions"><button class="btn primary" disabled>Дублировать</button></div>
+  </form>`)
+  const form=$('#copy-work',el), submit=$('button',form)
+  const selected=()=>$$('.copy-room input:checked',form).map(input=>({grade:+input.value,subject:input.parentElement.nextElementSibling.value}))
+  function refresh(){
+    const targets=selected()
+    submit.disabled=!targets.length||targets.some(t=>!t.subject)
+    submit.textContent='Дублировать'+(targets.length?' · '+targets.length:'')
+  }
+  for(const row of $$('.copy-room',form)){
+    const check=$('input',row), list=$('select',row)
+    list.onchange=refresh
+    check.onchange=async()=>{
+      list.hidden=!check.checked
+      refresh()
+      if(!check.checked||list.options.length)return
+      list.add(new Option('Загрузка…',''))
+      try{
+        const items=await request('teacher/classes/'+check.value+'/subjects')
+        const match=items.find(s=>s.name===current.name)||items.find(s=>s.id===w.subject)
+        list.replaceChildren(new Option(items.length?'Выберите предмет':'Сначала добавьте предмет',''))
+        for(const s of items)list.add(new Option(s.name,s.id))
+        list.value=match?.id||''
+        list.disabled=!items.length
+      }catch(err){
+        list.replaceChildren()
+        check.checked=false
+        list.hidden=true
+        if(form.isConnected)showError(err)
+      }
+      refresh()
+    }
+  }
+  form.onsubmit=e=>{
+    e.preventDefault()
+    if(submit.disabled)return
+    const targets=selected()
+    update(workPath(w.id)+'/copy','POST',{targets,published:form.elements.published.checked},'Создано копий — '+targets.length)
+  }
+}
+
 function renameWork(w){
   const el=modal('Переименовать тест',`<form class="entry-form" id="rename">
     <label>Название теста<input name="title" maxlength="160" value="${esc(w.title)}" required></label>
@@ -434,10 +485,12 @@ function works() {
     <small>${!subject(w.subject).enabled?'Предмет скрыт':w.published?'Доступен':'Закрыт'}</small></div>
     <div class="actions"><button class="btn subtle" data-review="${w.id}">${icon('book')} Решения</button>
       <button class="btn subtle" data-publish="${w.id}">${w.published?'Закрыть':'Открыть'}</button>
+      <button class="round" data-copy-work="${w.id}" title="Дублировать в другие классы" aria-label="Дублировать тест ${esc(w.title)}">${icon('copy',18)}</button>
       <button class="round" data-rename="${w.id}" title="Переименовать тест" aria-label="Переименовать тест ${esc(w.title)}">${icon('edit',17)}</button>
       <button class="round danger" data-delete-work="${w.id}" title="Удалить тест" aria-label="Удалить тест ${esc(w.title)}">${icon('trash',17)}</button></div>
   </div>`).join('')||'<p class="empty">Работ пока нет.</p>'}
   `
+  $$('[data-copy-work]').forEach(b=>b.onclick=()=>copyWork(data.works.find(w=>w.id===b.dataset.copyWork)))
   $$('[data-rename]').forEach(b=>b.onclick=()=>renameWork(data.works.find(w=>w.id===b.dataset.rename)))
   $$('[data-delete-work]').forEach(b=>b.onclick=()=>{
     const w=data.works.find(w=>w.id===b.dataset.deleteWork)

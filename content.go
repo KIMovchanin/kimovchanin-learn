@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -218,6 +219,51 @@ func (s *school) importWork(a Assignment) (bool, error) {
 		return false, conflict("Этот код уже занят. Для новой версии измените id работы.")
 	}
 	return false, nil
+}
+
+type copyTarget struct {
+	Grade   int    `json:"grade"`
+	Subject string `json:"subject"`
+}
+
+// Copy the stored document and its detached pictures in one transaction.
+// Each destination has a fresh work ID, so attempts remain with the original.
+func (s *school) copyWork(source string, targets []copyTarget, published bool) error {
+	if len(targets) == 0 {
+		return invalid("Выберите хотя бы один класс")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	seen := make(map[int]bool)
+	for _, dest := range targets {
+		if seen[dest.Grade] {
+			return invalid("Выберите каждый класс только один раз")
+		}
+		seen[dest.Grade] = true
+		id := "copy-" + rand.Text()
+		result, err := tx.Exec(`INSERT INTO works(id,grade,subject,title,total,mode,published,content)
+   SELECT ?1,s.grade,s.id,w.title,w.total,w.mode,?2,
+    json_set(w.content,'$.id',?1,'$.grade',s.grade,'$.subject',s.id,'$.title',w.title)
+   FROM works w JOIN subjects s ON s.grade=?3 AND s.id=?4
+   WHERE w.id=?5 AND s.grade<>w.grade AND s.enabled=1`, id, published, dest.Grade, dest.Subject, source)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return invalid("Проверьте исходный тест и доступность предметов в выбранных классах. Копии не созданы.")
+		}
+		if _, err = tx.Exec("INSERT INTO work_images(work,id,src) SELECT ?,id,src FROM work_images WHERE work=?", id, source); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *school) loadFiles() error {

@@ -403,3 +403,13 @@ dialog.formula-box { width:min(430px,94vw); padding:24px }
 .formula-box input { color:var(--ink) }
 .formula-result { margin:18px 0; padding:14px; background:#111217; border-radius:10px; text-align:center; color:var(--lime); overflow:auto }
 .formula-box .actions { justify-content:flex-end }
+
+#copy-work strong { color:var(--ink); overflow-wrap:anywhere }
+.copy-list { max-height:42vh; overflow:auto; border-block:1px solid var(--border) }
+.copy-room { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:5px 0 }
+.copy-room label,.copy-access { display:flex; align-items:center; gap:10px; min-height:42px; cursor:pointer }
+.copy-room label { flex:1 1 125px; overflow-wrap:anywhere }
+.copy-room:has(:checked) label { color:var(--lime) }
+.copy-room select { flex:1 1 210px; padding:9px 12px }
+.copy-access { margin:14px 0; font-size:15px }
+#copy-work input { flex:none; width:19px; height:19px; accent-color:var(--lime) }

@@ -291,3 +291,54 @@ func TestWiFiAndHotspot(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyWork(t *testing.T) {
+	s, student := testSchool(t)
+	img := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	a := Assignment{ID: "source", Grade: 9, Subject: "physics", Title: "Original", Mode: 3, Theory: []Reading{{Title: "Theory", Image: img}}, Questions: []Question{{Task: Task{Level: 3, Topic: "Math", Text: "2+2"}, Answer: "4", Solution: "2+2=4"}}}
+	if _, err := s.importWork(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.save(student, a.ID, Draft{Answers: []string{"4"}, Submit: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE works SET title='Updated',published=0 WHERE id='source'"); err != nil {
+		t.Fatal(err)
+	}
+	targets := []copyTarget{{7, "physics"}, {8, "algebra"}}
+	for _, bad := range []copyTarget{{9, "physics"}, {7, "cs"}, {8, "missing"}} {
+		if s.copyWork(a.ID, []copyTarget{targets[0], bad}, true) == nil {
+			t.Fatal("invalid destination")
+		}
+	}
+	if err := s.copyWork(a.ID, targets, true); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM attempts WHERE work='source' AND mark=5").Scan(&n); err != nil || n != 1 {
+		t.Fatal("original result", n, err)
+	}
+	if _, err := s.db.Exec("DELETE FROM works WHERE id='source'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range targets {
+		list, err := s.works(dest.Grade, "")
+		if err != nil || len(list) != 1 || !list[0].Published {
+			t.Fatal("copies", list, err)
+		}
+		var raw string
+		var doc Assignment
+		if err = s.db.QueryRow("SELECT content FROM works WHERE id=?", list[0].ID).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.restorePictures(&doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.ID != list[0].ID || doc.Grade != dest.Grade || doc.Subject != dest.Subject || doc.Title != "Updated" || doc.Theory[0].Image != img || doc.Questions[0].Solution != "2+2=4" {
+			t.Fatal("incomplete copy")
+		}
+	}
+}
