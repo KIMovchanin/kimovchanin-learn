@@ -376,3 +376,30 @@ dialog:has(#ai-settings) h2 { font-size:clamp(23px,4vw,29px) }
 .ai-card article.needs-fix{padding:12px}
 .issue{color:#ff899d;font-weight:600}
 .archive-path{display:block;overflow-wrap:anywhere;margin-top:8px}
+
+.math-field { min-width:0; width:100%; color:var(--ink) }
+.visual-input {
+  background:#111217; border:1px solid #ffffff30; border-radius:10px; padding:11px 13px;
+  font-size:16px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere;
+  min-height:48px; max-height:45vh; overflow:auto; cursor:text; outline:none
+}
+.math-field:has(textarea) .visual-input { min-height:76px }
+.ai-prompt .visual-input { min-height:122px }
+.visual-input:empty:before { content:attr(data-placeholder); color:#878891; pointer-events:none }
+.visual-input:focus,.choice-row:has(:checked) .visual-input { border-color:var(--lime) }
+.visual-input[aria-invalid=true] { border-color:#ff899d }
+.math-token { cursor:pointer; border-radius:4px; padding:2px 1px }
+.math-token:hover,.math-token:focus-visible { background:#b6ff4124; color:var(--lime) }
+.math-tools { display:none; align-items:center; gap:3px; flex-wrap:wrap; padding-top:6px }
+.math-field:focus-within .math-tools { display:flex }
+.math-tools button {
+  padding:4px 7px; min-width:32px; height:33px; color:#ededf5; font-size:16px;
+  background:#ffffff0a; border:1px solid #ffffff12; border-radius:8px
+}
+.math-tools button:first-child { font-size:13px; color:var(--lime); padding-inline:10px }
+.math-tools button:hover { background:#ffffff1f }
+dialog.formula-box { width:min(430px,94vw); padding:24px }
+.formula-box label { display:grid; gap:6px; margin-top:14px; color:var(--muted); font-size:14px }
+.formula-box input { color:var(--ink) }
+.formula-result { margin:18px 0; padding:14px; background:#111217; border-radius:10px; text-align:center; color:var(--lime); overflow:auto }
+.formula-box .actions { justify-content:flex-end }

@@ -227,6 +227,7 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/teacher/login", api(s.teacherLogin))
 	m.HandleFunc("GET /admin", static("admin.html"))
 	m.HandleFunc("GET /teacher.js", static("teacher.js"))
+	m.HandleFunc("GET /math-editor.js", static("math-editor.js"))
 	m.HandleFunc("GET /builder.js", static("builder.js"))
 	m.HandleFunc("GET /ai.js", static("ai.js"))
 	m.HandleFunc("GET /teacher.css", static("teacher.css"))

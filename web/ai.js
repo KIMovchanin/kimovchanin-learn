@@ -1,3 +1,4 @@
+import { enhanceFields } from './math-editor.js'
 import { formula } from './materials.js'
 import { $, $$, esc, request, gradeText, classes, modal, icon, countTasks, levels, toast } from './ui.js'
 import { buildTest } from './builder.js'
@@ -304,6 +305,7 @@ export function openAssistant(grade,subject,onSave){
   dlg.scrollTop=0
   const form=$('#assistant',dlg)
   const {grade:room,subject:course,title,prompt}=form.elements
+  enhanceFields(form)
   const send=$('[type=submit]',form),stop=$('#ai-stop',form),log=$('#ai-history',form)
   const setup=$('#ai-setup',form)
   let cfg,subjects=[],version=0
@@ -313,7 +315,7 @@ export function openAssistant(grade,subject,onSave){
     $('#ai-clear',form).hidden=!(state.history.length||state.prompt||state.title)
   }
   function render(){
-    log.innerHTML=state.history.map(t=>`<p class="sent">${esc(t.prompt)}</p><p>${esc(t.reply)}<small class="turn-cost">${esc(t.cost)}</small></p>`).join('')
+    log.innerHTML=state.history.map(t=>`<p class="sent">${formula(t.prompt)}</p><p>${formula(t.reply)}<small class="turn-cost">${esc(t.cost)}</small></p>`).join('')
     const meter=$('#ai-usage',form)
     meter.hidden=!state.lastCost
     meter.textContent=state.lastCost||''
@@ -327,8 +329,8 @@ export function openAssistant(grade,subject,onSave){
       ${bad?`<p class="issue">Нужно проверить заданий — ${bad}</p><button type="button" class="btn subtle" id="ai-fix">Исправить с помощью ИИ</button>`:''}
       <details><summary>Задания и решения</summary>
       ${a.note?`<p>${formula(a.note)}</p>`:''}
-      ${(a.theory||[]).map(t=>`<h4>${esc(t.title)}</h4><p>${formula(t.text)}</p>`).join('')}
-      ${a.questions.map((q,i)=>`<article class="${state.issues[i]?'needs-fix':''}">${state.issues[i]?`<p class="issue">${esc(state.issues[i])}</p>`:''}<small>${i+1} · ${esc(q.topic)} · ${levels[q.level]}</small>
+      ${(a.theory||[]).map(t=>`<h4>${formula(t.title)}</h4><p>${formula(t.text)}</p>`).join('')}
+      ${a.questions.map((q,i)=>`<article class="${state.issues[i]?'needs-fix':''}">${state.issues[i]?`<p class="issue">${esc(state.issues[i])}</p>`:''}<small>${i+1} · ${formula(q.topic)} · ${levels[q.level]}</small>
         <p>${formula(q.text)}</p>${q.options?`<ol>${q.options.map(x=>`<li>${formula(x)}</li>`).join('')}</ol>`:''}
         <b>${formula(q.answer,q.format==='math')} ${esc(q.unit)}</b><p>${formula(q.solution)}</p></article>`).join('')}
       </details>
@@ -372,6 +374,7 @@ export function openAssistant(grade,subject,onSave){
   }
   function busy(on){
     for(const el of $$('button,input,select,textarea',form))if(el!==stop)el.disabled=on
+    prompt.syncView()
     send.hidden=on
     stop.hidden=!on
     $('#ai-status',form).textContent=on?'ИИ готовит ответ…':''
@@ -380,7 +383,7 @@ export function openAssistant(grade,subject,onSave){
   setup.onclick=()=>aiSettings(()=>openAssistant(grade,subject,onSave))
   $('#ai-clear',form).onclick=()=>{
     if(!reset())return
-    state.prompt=prompt.value=''
+    state.prompt=prompt.value='';prompt.syncView()
     state.title=title.value=''
     render()
     prompt.focus()
@@ -469,9 +472,10 @@ export function openAssistant(grade,subject,onSave){
         state.draft.mode=6
       }else{
         if(res.draft){state.draft=res.draft;state.issues=res.issues||[]}
-        state.prompt=prompt.value=''
+        state.prompt=prompt.value='';prompt.syncView()
       }
       prompt.placeholder='Напишите, что изменить или уточнить'
+      prompt.syncView()
       render()
     }catch(err){
       if(err.diagnostic?.usage)receipt(err.diagnostic.usage)

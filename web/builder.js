@@ -1,3 +1,4 @@
+import { enhanceFields } from './math-editor.js'
 import { picture, theory, taskView, bindSlider, mathPreview } from './materials.js'
 import { $, $$, esc, icon, levels, gradeText, modal, request } from './ui.js'
 
@@ -131,7 +132,7 @@ function answerFields(q,i) {
     <label>Единица<input data-field="unit" maxlength="20" value="${esc(q.unit)}" placeholder="Например, кг"></label>
     <label>Погрешность ±<input data-field="tolerance" maxlength="24" inputmode="decimal" value="${esc(q.tolerance)}" placeholder="0"></label>
   </div>`
-  if(q.kind==='math')return `<label>Выражение<input data-field="short" maxlength="250" required value="${esc(q.short)}" placeholder="(x+2)^2, 3/4, sqrt(8)"></label><label>Единица измерения<input data-field="unit" maxlength="80" value="${esc(q.unit)}"></label>`
+  if(q.kind==='math')return `<label>Выражение<input data-math-key data-field="short" maxlength="250" required value="${esc(q.short)}" placeholder="(x+2)^2, 3/4, sqrt(8)"></label><label>Единица измерения<input data-field="unit" maxlength="80" value="${esc(q.unit)}"></label>`
   if(q.kind==='text')return `<label>Правильный ответ<input data-field="short" value="${esc(q.short)}" maxlength="250" required placeholder="Слово или фраза"></label>
     <small>Регистр и лишние пробелы не учитываются.</small>`
   return `<p class="options-hint">Отметьте правильный вариант</p>
@@ -258,11 +259,13 @@ export function buildTest(grade,subjects,subject,onSave,generated) {
   }
   function redrawTheory(){
     readings.innerHTML=doc.theory.map((b,i)=>readingFields(b,i,doc.theory.length)).join('')
+    enhanceFields(readings)
     $('#add-reading').disabled=doc.theory.length>=20
   }
   function redraw(index) {
     if(index===undefined) questions.innerHTML=doc.questions.map((q,i)=>fields(q,i,doc.mode===6)).join('')
     else questions.children[index].outerHTML=fields(doc.questions[index],index,doc.mode===6)
+    enhanceFields(index===undefined?questions:questions.children[index])
     const cards=$$('.builder-question',questions)
     cards.forEach((card,i)=>{
       $('[data-move="1"]',card).disabled=i===cards.length-1
@@ -427,6 +430,7 @@ export function buildTest(grade,subjects,subject,onSave,generated) {
       showIssue(err)
     }finally{saving=false;submit.disabled=false}
   }
+  enhanceFields(form)
   redrawTheory()
   redraw()
   if(generated)remember()

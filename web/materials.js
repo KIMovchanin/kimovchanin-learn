@@ -1,5 +1,7 @@
 import { $, $$, esc, request, icon, levels } from './ui.js'
 
+export const mathPattern=/\$\$([\s\S]+?)\$\$|\$([^$\n]+)\$|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/g
+
 export function formula(value,plain=false){
   const text=String(value??'')
   const render=(src,display=false)=>{
@@ -8,9 +10,8 @@ export function formula(value,plain=false){
     catch{return esc(src)}
   }
   if(plain&&!text.includes('$'))return render(text.replace(/sqrt\(([^()]+)\)/g,'\\sqrt{$1}').replace(/\*/g,'\\cdot ').replace(/^(-?\d+)\/(\d+)$/,'\\frac{$1}{$2}'))
-  const pattern=/\$\$([\s\S]+?)\$\$|\$([^$\n]+)\$|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/g
   let out='',pos=0
-  for(const m of text.matchAll(pattern)){
+  for(const m of text.matchAll(mathPattern)){
     out+=esc(text.slice(pos,m.index))+render(m[1]||m[2]||m[3]||m[4],!!(m[1]||m[4]))
     pos=m.index+m[0].length
   }
@@ -86,7 +87,7 @@ export function theory(blocks){
   if(!blocks?.length)return ''
   return `<section class="study">
     <h3>${icon('book',18)} Теория</h3>
-    ${blocks.map(b=>`<details><summary>${esc(b.title)}</summary>
+    ${blocks.map(b=>`<details><summary>${formula(b.title)}</summary>
       ${b.text?`<p>${formula(b.text)}</p>`:''}${picture(b)}
     </details>`).join('')}
   </section>`
@@ -134,7 +135,7 @@ export function taskView(q,answer,position,n,note){
         <span>Задача ${position+1} из ${n}</span>
         <span class="level l${q.level}">${levels[q.level]}</span>
       </div>
-      <h2 tabindex="-1">${esc(q.topic)}</h2>
+      <h2 tabindex="-1">${formula(q.topic)}</h2>
       <p class="question-text">${formula(q.text)}</p>
       ${note?`<p class="note">${formula(note)}</p>`:''}
       ${picture(q)}

@@ -201,7 +201,7 @@ async function review(w,st) {
     const questions=a.questions.map((q,i)=>{
       const checked=st?(result.checks[i]?'right':'wrong'):''
       return `<details class="review-item ${checked}">
-       <summary><strong>${i+1}. ${esc(q.topic)}</strong>${st?`<span>${result.checks[i]?'Верно':p.answers[i]?'Ошибка':'Пропуск'}</span>`:`<span>${levels[q.level]}</span>`}</summary>
+       <summary><strong>${i+1}. ${formula(q.topic)}</strong>${st?`<span>${result.checks[i]?'Верно':p.answers[i]?'Ошибка':'Пропуск'}</span>`:`<span>${levels[q.level]}</span>`}</summary>
        <p>${formula(q.text)}</p>${picture(q)}
        ${q.range?`<p>Шкала от ${q.range.min} до ${q.range.max} · шаг ${q.range.step}</p>`:''}
        ${q.options?`<ol>${q.options.map(o=>`<li>${formula(o)}</li>`).join('')}</ol>`:''}
@@ -212,7 +212,7 @@ async function review(w,st) {
     }).join('')
     modal(modalTitle,`<div class="review">
       ${st?`<div class="line"><p>${esc(w.title)}<br>${p.submitted?`${p.correct} из ${w.total} верно · ${dateText(p.submitted)}`:`В процессе · ${p.filled} из ${w.total}`}</p>${p.mark?pencil(p):''}</div>`:''}
-      ${a.note?`<p>${esc(a.note)}</p>`:''}
+      ${a.note?`<p>${formula(a.note)}</p>`:''}
       ${p?.submitted?`<button class="btn subtle reopen">Вернуть на доработку</button>`:''}
       ${theory(a.theory)}
       ${questions}
