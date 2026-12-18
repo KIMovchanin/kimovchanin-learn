@@ -1,5 +1,32 @@
 import { $, $$, esc, request, icon, levels } from './ui.js'
 
+export function formula(value,plain=false){
+  const text=String(value??'')
+  const render=(src,display=false)=>{
+    if(!window.katex||src.length>1500)return esc(src)
+    try{return window.katex.renderToString(src,{displayMode:display,trust:false,maxExpand:150,maxSize:10,strict:'ignore'})}
+    catch{return esc(src)}
+  }
+  if(plain&&!text.includes('$'))return render(text.replace(/sqrt\(([^()]+)\)/g,'\\sqrt{$1}').replace(/\*/g,'\\cdot ').replace(/^(-?\d+)\/(\d+)$/,'\\frac{$1}{$2}'))
+  const pattern=/\$\$([\s\S]+?)\$\$|\$([^$\n]+)\$|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/g
+  let out='',pos=0
+  for(const m of text.matchAll(pattern)){
+    out+=esc(text.slice(pos,m.index))+render(m[1]||m[2]||m[3]||m[4],!!(m[1]||m[4]))
+    pos=m.index+m[0].length
+  }
+  return out+esc(text.slice(pos))
+}
+
+export function mathPreview(input,q){
+  if(!input||q.format!=='math')return
+  const el=document.createElement('div')
+  el.className='math-preview'
+  input.closest('.answer-field').after(el)
+  const refresh=()=>{el.innerHTML=formula(input.value,true)}
+  input.addEventListener('input',refresh)
+  refresh()
+}
+
 export function picture(block) {
   if(!block.image)return ''
   const inline=/^data:image\/(png|jpeg);base64,/.test(block.image)
@@ -60,7 +87,7 @@ export function theory(blocks){
   return `<section class="study">
     <h3>${icon('book',18)} Теория</h3>
     ${blocks.map(b=>`<details><summary>${esc(b.title)}</summary>
-      ${b.text?`<p>${esc(b.text)}</p>`:''}${picture(b)}
+      ${b.text?`<p>${formula(b.text)}</p>`:''}${picture(b)}
     </details>`).join('')}
   </section>`
 }
@@ -108,13 +135,13 @@ export function taskView(q,answer,position,n,note){
         <span class="level l${q.level}">${levels[q.level]}</span>
       </div>
       <h2 tabindex="-1">${esc(q.topic)}</h2>
-      <p class="question-text">${esc(q.text)}</p>
-      ${note?`<p class="note">${esc(note)}</p>`:''}
+      <p class="question-text">${formula(q.text)}</p>
+      ${note?`<p class="note">${formula(note)}</p>`:''}
       ${picture(q)}
       ${q.format==='slider'?slider(q):q.options?`<fieldset class="choices"><legend class="sr">Выберите ответ</legend>
-        ${q.options.map((o,i)=>`<label><input type="radio" name="choice" value="${i}" ${answer===o?'checked':''}><span>${esc(o)}</span></label>`).join('')}
+        ${q.options.map((o,i)=>`<label><input type="radio" name="choice" value="${i}" ${answer===o?'checked':''}><span>${formula(o)}</span></label>`).join('')}
         </fieldset>`:`<label class="answer-field"><span class="sr">Ваш ответ ${esc(q.unit)}</span>
-        <input class="answer" inputmode="${q.format==='text'?'text':'decimal'}" autocomplete="off" placeholder="Ваш ответ" maxlength="${q.format==='text'?'250':'48'}" value="${esc(answer)}">
+        <input class="answer" inputmode="${q.format==='text'||q.format==='math'?'text':'decimal'}" autocomplete="off" placeholder="Ваш ответ" maxlength="${q.format==='text'||q.format==='math'?'250':'48'}" value="${esc(answer)}">
         <span>${esc(q.unit)}</span></label>
-        <span class="format-hint">Введите число, например 2,5</span>`}`
+        <span class="format-hint">${q.format==='math'?'Например, 3/4, 2x^2 или sqrt(8)':q.format==='text'?'Введите короткий ответ':'Введите число, например 2,5'}</span>`}`
 }

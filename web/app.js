@@ -1,4 +1,4 @@
-import { taskView, loadImages, theory, bindSlider } from './materials.js'
+import { taskView, loadImages, theory, bindSlider, mathPreview } from './materials.js'
 import { $, $$, esc, request, login, logout, modal, difficulty, icon, pixels, sprite, pencil, classes, refreshClasses, gradeText, countTasks, dateText, toast, confirmBox } from './ui.js'
 
 const app = $('#app')
@@ -140,7 +140,7 @@ function workList(d,subject) {
       :(p?`Отвечено ${p.filled} из ${w.total}`:countTasks(w.total))+difficulty(w)
     const card=`<button class="tile work" ${closed?'disabled':`data-work="${esc(w.id)}"`}>
       <span class="work-meta"><strong>${esc(w.title)}</strong><small>${info}</small></span>
-      ${done?pencil(p.mark):closed?`<span class="locked">${icon('lock',18)} Закрыто</span>`:`<span class="start">${p?'Продолжить':'Начать'} ${icon('arrow')}</span>`}
+      ${done?pencil(p):closed?`<span class="locked">${icon('lock',18)} Закрыто</span>`:`<span class="start">${p?'Продолжить':'Начать'} ${icon('arrow')}</span>`}
     </button>`
     const list=done?completed:closed?unavailable:available
     list.push(card)
@@ -158,7 +158,7 @@ function result(student, subject, data, p) {
   const percent=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1,roundingMode:'floor'}).format(p.correct*100/n)
   render('Результат','result',`<section class="page">${header(student,subject.name)}
     <div class="tile report">
-      ${pencil(p.mark)}
+      ${pencil(p)}
       <h1>Работа сдана</h1>
       <p>${esc(data.title)}</p>
       <strong>${p.correct} из ${n} верно <span>·</span> ${percent}%</strong>
@@ -255,13 +255,16 @@ window.addEventListener('online',()=>editor?.flush())
 
 // Update availability without reloading an open answer form or moving focus.
 async function checkAvailability(){
-  if(!route.person||document.body.dataset.page==='result'||checking||document.hidden||app.inert||document.querySelector('dialog[open]')||editor?.submitting)return
+  if(!route.person||checking||document.hidden||app.inert||document.querySelector('dialog[open]')||editor?.submitting)return
   const current=nav
   checking=true
   try {
     const d=await request('students/'+route.person)
     if(current!==nav||app.inert||editor?.submitting||document.querySelector('dialog[open]'))return
-    if(editor){
+    if(document.body.dataset.page==='result'){
+      if(!d.progress.some(p=>p.work===route.work&&p.submitted))
+        await navigate({grade:route.grade,person:route.person,subject:route.subject},'replace')
+    }else if(editor){
       const w=d.works.find(w=>w.id===route.work)
       if(!w?.published){
         editor.stop()
@@ -325,7 +328,7 @@ function exercise(student,subject,data) {
     status.disabled=!retry
     if(retry && window.innerWidth<800)status.scrollIntoView({block:'nearest'})
   }
-  const formatOK=(q,s)=>q.format==='text'||q.options||!s.trim()||/^[+−-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s.trim())
+  const formatOK=(q,s)=>q.format==='math'||q.format==='text'||q.options||!s.trim()||/^[+−-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s.trim())
   const invalid=()=>questions.findIndex((q,i)=>!formatOK(q,answers[i]))
   const filled=()=>answers.filter(a=>a.trim()).length
   function updateMap() {
@@ -412,6 +415,7 @@ function exercise(student,subject,data) {
       changed(0)
     })
     const input=$('.answer')
+    mathPreview(input,q)
     if(input){
       input.oninput=()=>{
         answers[position]=input.value

@@ -28,6 +28,7 @@ type school struct {
 	dir      string
 	networks connections
 	access   access
+	ai       aiState
 }
 type Student struct {
 	ID       string `json:"id"`
@@ -57,7 +58,14 @@ type Progress struct {
 	Submitted string `json:"submitted"`
 	Correct   int    `json:"correct"`
 	Mark      int    `json:"mark"`
+	Plus      bool   `json:"plus,omitempty"`
 }
+
+// Keep the numeric mark compatible with existing journals and backups.
+func (p *Progress) setPlus(total int) {
+	p.Plus = p.Mark == 5 && total > 0 && p.Correct*100 >= 95*total
+}
+
 type Draft struct {
 	Answers  []string `json:"answers"`
 	Position int      `json:"position"`
@@ -139,6 +147,8 @@ func (s *school) migrate() error {
 		script = oldTables + schema + moveData
 	case 2:
 	case 3:
+	case 4:
+	case 5:
 		return nil
 	default:
 		return fmt.Errorf("версия базы %d новее программы", version)
@@ -148,7 +158,13 @@ func (s *school) migrate() error {
 			return fmt.Errorf("резервная копия перед обновлением — %w", err)
 		}
 	}
-	script += "\n" + upgrade
+	if version < 3 {
+		script += "\n" + upgrade
+	}
+	if version == 4 {
+		script += "DELETE FROM attempts WHERE blocked=1; ALTER TABLE attempts DROP COLUMN blocked;"
+	}
+	script += " PRAGMA user_version=5;"
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -291,7 +307,7 @@ func (s *school) works(grade int, student string) ([]Work, error) {
 }
 
 func (s *school) progress(grade int, student string) ([]Progress, error) {
-	rows, err := s.db.Query(`SELECT a.student,work,position,revision,filled,coalesce(submitted,''),coalesce(correct,0),coalesce(mark,0)
+	rows, err := s.db.Query(`SELECT a.student,work,position,revision,filled,coalesce(submitted,''),coalesce(correct,0),coalesce(mark,0),w.total
  FROM attempts a JOIN works w ON a.work=w.id
  JOIN subjects c ON w.grade=c.grade AND c.id=w.subject
  WHERE w.grade=? AND (?='' OR (a.student=? AND c.enabled=1))`, grade, student, student)
@@ -302,9 +318,11 @@ func (s *school) progress(grade int, student string) ([]Progress, error) {
 	list := []Progress{}
 	for rows.Next() {
 		var v Progress
-		if err := rows.Scan(&v.Student, &v.Work, &v.Position, &v.Revision, &v.Filled, &v.Submitted, &v.Correct, &v.Mark); err != nil {
+		var total int
+		if err := rows.Scan(&v.Student, &v.Work, &v.Position, &v.Revision, &v.Filled, &v.Submitted, &v.Correct, &v.Mark, &total); err != nil {
 			return nil, err
 		}
+		v.setPlus(total)
 		list = append(list, v)
 	}
 	return list, rows.Err()
@@ -331,6 +349,7 @@ func readAttempt(db queryer, student, work string, admin bool) (Assignment, atte
 	if err = json.Unmarshal([]byte(doc), &a); err != nil {
 		return a, v, err
 	}
+	v.setPlus(len(a.Questions))
 	if v.Revision == 0 {
 		v.Answers = make([]string, len(a.Questions))
 	} else {
@@ -363,6 +382,9 @@ func (s *school) save(student, work string, d Draft) (Progress, error) {
 		if answer != "" {
 			p.Filled++
 		}
+		if !d.Submit && q.Format == "math" && (answer == "" || label(answer, 250)) {
+			continue
+		}
 		valid, right := q.check(answer)
 		if !valid {
 			return Progress{}, invalid(fmt.Sprintf("Проверьте формат ответа в задаче %d", i+1))
@@ -376,6 +398,7 @@ func (s *school) save(student, work string, d Draft) (Progress, error) {
 	if d.Submit {
 		p.Submitted = now
 		p.Mark = mark(p.Correct, n)
+		p.setPlus(n)
 		submitted, correct, grade = now, p.Correct, p.Mark
 	}
 	raw, err := json.Marshal(d.Answers)

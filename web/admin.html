@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/teacher.css">
   <script type="module" src="/teacher.js"></script>
+  <link rel="stylesheet" href="/katex/katex.min.css">
+  <script src="/katex/katex.min.js" defer></script>
 </head>
 <body data-page="admin">
   <div class="scene" aria-hidden="true"><div class="glass"></div></div>
@@ -36,7 +38,10 @@
         <div id="content"><noscript>Включите JavaScript.</noscript></div>
       </div>
       <div class="line foot">
-        <button id="backup">Сохранить копию базы</button>
+        <div class="actions">
+          <button id="backup">Сохранить копию базы</button>
+          <button id="ai-config">Настройки ИИ</button>
+        </div>
         <span id="connection" role="status"></span>
       </div>
     </section>

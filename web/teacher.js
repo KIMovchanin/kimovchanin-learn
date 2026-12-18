@@ -1,11 +1,13 @@
-import { picture, theory } from './materials.js'
+import { picture, theory, formula } from './materials.js'
 import { buildTest, loadDraft } from './builder.js'
-import { $, $$, esc, request, login, logout, difficulty, icon, sprite, pencil, levels, countTasks, dateText, classes, refreshClasses, classLabel, gradeText, toast, modal, confirmBox } from './ui.js'
+import { openAssistant, aiSettings, clearAssistant } from './ai.js'
+import { $, $$, esc, request, login, logout, difficulty, icon, sprite, pencil, markText, levels, countTasks, dateText, classes, refreshClasses, classLabel, gradeText, toast, modal, confirmBox } from './ui.js'
 
 const content=$('#content')
 let signedIn=false, pinTimer=0
 const revealed=new Set()
 function lock() {
+  clearAssistant()
   signedIn=false
   loadID++
   clearTimeout(pinTimer)
@@ -116,7 +118,7 @@ async function update(path,method,body,message){
     const result=await request(path,method,body)
     $('#modal').close()
     await load()
-    toast(typeof message==='function'?message(result):message)
+    if(message)toast(typeof message==='function'?message(result):message)
   } catch(error){showError(error)}
   finally{busy=false;$('.console').inert=false}
 }
@@ -143,25 +145,35 @@ function journal() {
       <span>${!subject(w.subject).enabled?'Предмет скрыт':!w.published?'Работа закрыта':countTasks(w.total)}</span></div>
     <div class="results">${people.map(st=>{
       const p=progress(st.id,w.id)
-      return `<button class="result-row" data-view="${st.id}" ${!p?'disabled':''}>
-        <strong>${esc(st.name)}</strong>
-        <span class="state">${p?.submitted?dateText(p.submitted):p?'В процессе':'Не начато'}</span>
-        <span class="score">${p?.submitted?`${p.correct} из ${w.total} верно`:p?`${p.filled} из ${w.total}`:''}</span>
-        <span>${p?.mark?pencil(p.mark):''}</span>
-        ${p?icon('up',17):''}
-      </button>`
+      return `<div class="journal-entry">
+        <button class="result-row" data-view="${st.id}" ${!p?'disabled':''}>
+          <strong>${esc(st.name)}</strong>
+          <span class="state">${p?.submitted?dateText(p.submitted):p?'В процессе':'Не начато'}</span>
+          <span class="score">${p?.submitted?`${p.correct} из ${w.total} верно`:p?`${p.filled} из ${w.total}`:''}</span>
+          <span>${p?.mark?pencil(p):''}</span>
+          ${p&&!p.mark?icon('up',17):''}
+        </button>
+        ${p?.mark?`<button class="round danger" data-drop-mark="${st.id}" title="Удалить оценку" aria-label="Удалить оценку · ${esc(st.name)}">${icon('trash',17)}</button>`:''}
+      </div>`
     }).join('')||'<p class="empty">Добавьте учеников в этот класс.</p>'}</div>`
   $('#filter').onchange=e=>{selected=e.target.value;journal()}
   $('#refresh').onclick=()=>load()
   $('#csv').onclick=()=>exportCSV(w,people)
   $$('[data-view]:enabled').forEach(b=>b.onclick=()=>review(w,people.find(p=>p.id===b.dataset.view)))
+  $$('[data-drop-mark]').forEach(b=>b.onclick=()=>{
+    const st=people.find(p=>p.id===b.dataset.dropMark)
+    const p=progress(st.id,w.id)
+    confirmBox('Удалить оценку «'+markText(p)+'»?',
+      `${st.name} · «${w.title}». Оценка и ответы будут стёрты. Доступ к тесту будет таким же, как у класса.`,
+      'Удалить оценку',()=>update(workPath(w.id)+'/results/'+st.id+'/mark','DELETE',{revision:p.revision},''))
+  })
 }
 
 function exportCSV(w,people) {
   const rows=[['Класс','ФИО','Предмет','Работа','Отвечено','Верно','Всего','Оценка','Сдано']]
   for(const st of people){
     const p=progress(st.id,w.id)
-    rows.push([classLabel(grade),st.name,subject(w.subject).name,w.title,p?.filled??0,p?.submitted?p.correct:'',w.total,p?.mark||'',p?.submitted?new Date(p.submitted).toLocaleString('ru-RU'):''])
+    rows.push([classLabel(grade),st.name,subject(w.subject).name,w.title,p?.filled??0,p?.submitted?p.correct:'',w.total,markText(p),p?.submitted?new Date(p.submitted).toLocaleString('ru-RU'):''])
   }
   const cell=value=>{
     const v=String(value).replace(/^[\s]*[=+\-@]/,match=>"'"+match)
@@ -185,23 +197,23 @@ async function review(w,st) {
     if(!el.open)return
     const a=st?result.assignment:result
     const p=result.attempt
-    const answer=(q,value)=>value?esc(value)+(q.unit?' '+esc(q.unit):''):'Нет ответа'
+    const answer=(q,value)=>value?formula(value,q.format==='math')+(q.unit?' '+esc(q.unit):''):'Нет ответа'
     const questions=a.questions.map((q,i)=>{
       const checked=st?(result.checks[i]?'right':'wrong'):''
       return `<details class="review-item ${checked}">
        <summary><strong>${i+1}. ${esc(q.topic)}</strong>${st?`<span>${result.checks[i]?'Верно':p.answers[i]?'Ошибка':'Пропуск'}</span>`:`<span>${levels[q.level]}</span>`}</summary>
-       <p>${esc(q.text)}</p>${picture(q)}
+       <p>${formula(q.text)}</p>${picture(q)}
        ${q.range?`<p>Шкала от ${q.range.min} до ${q.range.max} · шаг ${q.range.step}</p>`:''}
-       ${q.options?`<ol>${q.options.map(o=>`<li>${esc(o)}</li>`).join('')}</ol>`:''}
+       ${q.options?`<ol>${q.options.map(o=>`<li>${formula(o)}</li>`).join('')}</ol>`:''}
        ${st?`<p>Ответ ученика — <b>${answer(q,p.answers[i])}</b></p>`:''}
        <p>Верный ответ — <b>${answer(q,q.answer)}</b>${q.tolerance?` ± ${q.tolerance}`:''}</p>
-       ${q.solution?`<p>${esc(q.solution)}</p>`:''}
+       ${q.solution?`<p>${formula(q.solution)}</p>`:''}
       </details>`
     }).join('')
     modal(modalTitle,`<div class="review">
-      ${st?`<div class="line"><p>${esc(w.title)}<br>${p.submitted?`${p.correct} из ${w.total} верно · ${dateText(p.submitted)}`:`В процессе · ${p.filled} из ${w.total}`}</p>${p.mark?pencil(p.mark):''}</div>`:''}
+      ${st?`<div class="line"><p>${esc(w.title)}<br>${p.submitted?`${p.correct} из ${w.total} верно · ${dateText(p.submitted)}`:`В процессе · ${p.filled} из ${w.total}`}</p>${p.mark?pencil(p):''}</div>`:''}
       ${a.note?`<p>${esc(a.note)}</p>`:''}
-      ${p?.submitted?'<button class="btn subtle reopen">Вернуть на доработку</button>':''}
+      ${p?.submitted?`<button class="btn subtle reopen">Вернуть на доработку</button>`:''}
       ${theory(a.theory)}
       ${questions}
     </div>`)
@@ -387,16 +399,20 @@ function removeClass(){
   })
 }
 
+async function published(a){
+  if(!signedIn)return
+  if(a.id.startsWith('ai-'))clearAssistant()
+  if(grade!==a.grade)await changeGrade(a.grade)
+  else await load()
+  selected=a.id
+  workSubject=a.subject
+  select('works')
+  toast('Тест опубликован · '+gradeText(a.grade))
+}
 function openBuilder(){
   const enabled=data.subjects.filter(s=>s.enabled)
   if(!enabled.length){select('subjects');toast('Сначала добавьте предмет для этого класса.');return}
-  buildTest(grade,enabled,workSubject || (enabled.length===1?enabled[0].id:''),async a=>{
-    selected=a.id
-    workSubject=a.subject
-    await load()
-    select('works')
-    toast('Тест опубликован')
-  })
+  buildTest(grade,enabled,workSubject || (enabled.length===1?enabled[0].id:''),published)
 }
 
 function works() {
@@ -407,6 +423,7 @@ function works() {
     <select id="work-subject" aria-label="Фильтр по предмету"><option value="">Все предметы</option>
     ${choices.map(s=>`<option value="${s.id}" ${s.id===workSubject?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
     <div class="actions">
+      <button id="ai-create" class="btn subtle">${icon('chat')} Тест с ИИ</button>
       <button id="import" class="btn subtle">${icon('upload')} Загрузить JSON</button>
       <button id="create-test" class="btn primary">${icon('plus')} ${loadDraft(grade)?'Продолжить тест':'Создать тест'}</button>
     </div>
@@ -436,6 +453,7 @@ function works() {
   })
   $('#work-subject').onchange=e=>{workSubject=e.target.value;works()}
   $('#create-test').onclick=openBuilder
+  $('#ai-create').onclick=()=>openAssistant(grade,workSubject,published)
   $('#modal').onclose=()=>{
     const btn=$('#create-test')
     if(btn)btn.innerHTML=icon('plus')+(loadDraft(grade)?' Продолжить тест':' Создать тест')
@@ -516,7 +534,10 @@ async function init(){
   }
 }
 $('#sections').innerHTML=Object.entries(sections).map(([key,title])=>`<button data-section="${key}">${title}</button>`).join('')
-$$('[data-section]').forEach(b=>b.onclick=()=>select(b.dataset.section))
+$$('[data-section]').forEach(b=>b.onclick=()=>{
+  select(b.dataset.section)
+  if(section==='journal')load(true)
+})
 $('#sections').insertAdjacentHTML('beforeend',`<button id="delete-class" disabled title="Удалить класс" aria-label="Удалить класс">${icon('trash',19)}</button>`)
 $('#delete-class').onclick=removeClass
 $('.console h1').insertAdjacentHTML('afterbegin',sprite())
@@ -558,6 +579,8 @@ $('#connect').onclick=()=>{
 }
 setInterval(()=>{if(!document.hidden)checkNetworks()},3500)
 $('#backup').insertAdjacentHTML('afterbegin',icon('save',17))
+$('#ai-config').insertAdjacentHTML('afterbegin',icon('adjust',17))
+$('#ai-config').onclick=()=>aiSettings()
 $('#backup').onclick=async e=>{
   const btn=e.currentTarget
   btn.disabled=true

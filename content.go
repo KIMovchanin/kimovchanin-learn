@@ -75,6 +75,9 @@ func (q Question) check(answer string) (valid, correct bool) {
 	if answer == "" {
 		return true, false
 	}
+	if q.Format == "math" {
+		return expressionCheck(answer, q.Answer)
+	}
 	if q.Format == "text" {
 		return label(answer, 250), strings.EqualFold(normalize(answer), normalize(q.Answer))
 	}
@@ -141,8 +144,8 @@ func (a Assignment) validate() error {
 			}
 		} else if q.Range != nil {
 			return bad("диапазон доступен только для ползунка")
-		} else if q.Format != "" && (q.Format != "text" || len(q.Options) > 0 || q.Tolerance != 0 || q.Unit != "") {
-			return bad("для короткого текста используйте только формат text без вариантов, единицы и погрешности")
+		} else if q.Format != "" && ((q.Format != "text" && q.Format != "math") || len(q.Options) > 0 || q.Tolerance != 0 || (q.Format == "text" && q.Unit != "")) {
+			return bad("проверьте формат ответа, варианты, единицу и допуск")
 		}
 		if len(q.Options) > 0 {
 			if len(q.Options) < 2 || len(q.Options) > 8 || q.Unit != "" || q.Tolerance != 0 {
@@ -154,6 +157,11 @@ func (a Assignment) validate() error {
 					return bad("варианты должны быть непустыми и разными, без пробелов по краям")
 				}
 				seen[o] = true
+			}
+		}
+		if q.Format == "math" {
+			if ok, _ := expressionCheck(q.Answer, q.Answer); !ok || !label(q.Answer, 250) {
+				return bad("проверьте математическое выражение")
 			}
 		}
 		if valid, _ := q.check(q.Answer); !valid || q.Answer == "" || q.Tolerance < 0 {

@@ -37,10 +37,79 @@ func testSchool(t *testing.T) (*school, string) {
 }
 
 func TestGradingBoundaries(t *testing.T) {
+	for _, v := range [][3]int{{18, 19, 0}, {19, 20, 1}, {20, 20, 1}, {47, 50, 0}, {48, 50, 1}} {
+		p := Progress{Mark: mark(v[0], v[1]), Correct: v[0]}
+		p.setPlus(v[1])
+		if p.Plus != (v[2] == 1) {
+			t.Errorf("%d/%d plus=%t", v[0], v[1], p.Plus)
+		}
+	}
 	for _, v := range [][3]int{{0, 20, 2}, {8, 20, 2}, {9, 20, 3}, {12, 20, 3}, {13, 20, 4}, {16, 20, 4}, {17, 20, 5}, {20, 20, 5}, {4, 9, 2}} {
 		if got := mark(v[0], v[1]); got != v[2] {
 			t.Errorf("%d/%d -> %d", v[0], v[1], got)
 		}
+	}
+}
+
+func TestRemovingMarkFollowsClass(t *testing.T) {
+	s, id := testSchool(t)
+	if _, err := s.addStudents(9, []string{"Второй"}); err != nil {
+		t.Fatal(err)
+	}
+	var other string
+	if err := s.db.QueryRow("SELECT id FROM students WHERE id<>?", id).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := readAttempt(s.db, id, "demo", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ID = "second"
+	if _, err = s.importWork(a); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{id, "demo"}, {other, "demo"}, {id, "second"}, {other, "second"}} {
+		if _, err := s.save(pair[0], pair[1], Draft{Answers: []string{"123.5", "Б"}, Submit: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := s.handler(true, "127.0.0.1:8080", nil)
+	token := s.access.create(teacherIdentity, time.Now())
+	call := func(method, path, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://127.0.0.1:8080/api/teacher/works/demo/results/"+id+"/"+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:3456"
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	}
+	call("DELETE", "mark", `{"revision":0}`, 409)
+	call("DELETE", "mark", `{"revision":1}`, 200)
+	call("DELETE", "mark", `{"revision":1}`, 409)
+	if _, p, err := readAttempt(s.db, id, "demo", false); err != nil || p.Revision != 0 || p.Answers[0] != "" {
+		t.Fatal(p, err)
+	}
+	for _, pair := range [][2]string{{id, "second"}, {other, "demo"}} {
+		if _, p, err := readAttempt(s.db, pair[0], pair[1], false); err != nil || !p.Plus {
+			t.Fatal(p, err)
+		}
+	}
+	if _, err := s.save(id, "demo", Draft{Answers: []string{"123.5", "Б"}, Submit: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.change("UPDATE works SET published=0 WHERE id='demo'"); err != nil {
+		t.Fatal(err)
+	}
+	call("DELETE", "mark", `{"revision":1}`, 200)
+	if _, _, err := readAttempt(s.db, id, "demo", false); err != errNoRows {
+		t.Fatal(err)
+	}
+	if list, err := s.progress(9, id); err != nil || len(list) != 1 {
+		t.Fatal(list, err)
 	}
 }
 
@@ -84,7 +153,7 @@ func TestResumeAndSubmitOnce(t *testing.T) {
 	if len(saved) != 1 {
 		t.Fatal("expected exactly one submission")
 	}
-	if got := <-saved; got.Correct != 2 || got.Mark != 5 {
+	if got := <-saved; got.Correct != 2 || got.Mark != 5 || !got.Plus {
 		t.Fatal(got)
 	}
 	name, err := s.backup()

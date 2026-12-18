@@ -17,7 +17,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-//go:embed web/*.html web/*.css web/*.js web/assets/*.woff2 web/assets/*.webp web/assets/*.svg web/assets/OFL.txt
+//go:embed web/*.html web/*.css web/*.js web/assets/*.woff2 web/assets/*.webp web/assets/*.svg web/assets/OFL.txt web/katex
 var public embed.FS
 
 type problem struct {
@@ -36,6 +36,10 @@ func api(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		limit := maxBody
+		if r.Pattern == "POST /api/teacher/ai/generate" {
+			// The outbound request has a shorter timeout. Keep the usual deadline for classroom traffic.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+		}
 		if r.Pattern == "POST /api/teacher/works" {
 			limit = maxAssignment
 		}
@@ -43,7 +47,10 @@ func api(fn endpoint) http.HandlerFunc {
 		data, err := fn(r)
 		if err != nil {
 			var p problem
+			var diagnostic *generationError
 			switch {
+			case errors.As(err, &diagnostic):
+				p = problem{502, diagnostic.Reason}
 			case errors.As(err, &p):
 			case errors.Is(err, errNoRows):
 				p = problem{404, "Запись недоступна. Обновите список."}
@@ -53,6 +60,9 @@ func api(fn endpoint) http.HandlerFunc {
 			}
 			w.WriteHeader(p.code)
 			data = response{"error": p.message}
+			if diagnostic != nil {
+				data.(response)["diagnostic"] = diagnostic
+			}
 		}
 		if data == nil {
 			data = response{"ok": true}
@@ -97,6 +107,28 @@ func static(file string) http.HandlerFunc {
 func (s *school) handler(local bool, host string, network *net.IPNet) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", static("index.html"))
+	mux.HandleFunc("GET /katex/{file}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("file")
+		if name != "katex.min.js" && name != "katex.min.css" {
+			http.NotFound(w, r)
+			return
+		}
+		static("katex/"+name)(w, r)
+	})
+	mux.HandleFunc("GET /katex/fonts/{font}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("font")
+		if !strings.HasSuffix(name, ".woff2") {
+			http.NotFound(w, r)
+			return
+		}
+		b, err := public.ReadFile("web/katex/fonts/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Write(b)
+	})
 	mux.HandleFunc("GET /materials.js", static("materials.js"))
 	mux.HandleFunc("GET /motion.js", static("motion.js"))
 	for _, file := range []string{"app.js", "ui.js", "style.css", "assets/glass.webp", "assets/icon.svg", "assets/golos-latin.woff2", "assets/golos-cyrillic.woff2", "assets/OFL.txt"} {
@@ -131,7 +163,7 @@ func (s *school) handler(local bool, host string, network *net.IPNet) http.Handl
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -196,10 +228,20 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin", static("admin.html"))
 	m.HandleFunc("GET /teacher.js", static("teacher.js"))
 	m.HandleFunc("GET /builder.js", static("builder.js"))
+	m.HandleFunc("GET /ai.js", static("ai.js"))
 	m.HandleFunc("GET /teacher.css", static("teacher.css"))
 	private := http.NewServeMux()
 	m.Handle("/api/teacher/", s.access.guard(true, private))
 	m = private
+	m.HandleFunc("GET /api/teacher/ai/settings", api(s.aiSettings))
+	m.HandleFunc("GET /api/teacher/ai/catalog", api(s.aiCatalog))
+	m.HandleFunc("POST /api/teacher/ai/check", api(s.aiCheck))
+	m.HandleFunc("PUT /api/teacher/ai/settings", api(s.aiSettings))
+	m.HandleFunc("DELETE /api/teacher/ai/settings", api(s.aiSettings))
+	m.HandleFunc("POST /api/teacher/ai/generate", api(s.aiGenerate))
+	m.HandleFunc("GET /api/teacher/classes/{grade}/subjects", s.byGrade(func(g int, _ *http.Request) (any, error) {
+		return s.subjects(g, false)
+	}))
 	m.HandleFunc("GET /api/teacher/classes/{grade}/pins", s.byGrade(func(g int, _ *http.Request) (any, error) {
 		list, err := s.roster(g, false)
 		if err != nil {
@@ -342,15 +384,18 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 		}
 		return response{"assignment": a, "attempt": v, "checks": checks}, nil
 	}))
-	m.HandleFunc("POST /api/teacher/works/{work}/results/{student}/reopen", api(func(r *http.Request) (any, error) {
+	changeResult := api(func(r *http.Request) (any, error) {
 		var body struct {
 			Revision int `json:"revision"`
 		}
 		if err := decode(r, &body); err != nil {
 			return nil, err
 		}
-		res, err := s.db.Exec(`UPDATE attempts SET revision=revision+1,submitted=NULL,correct=NULL,mark=NULL
-  WHERE student=? AND work=? AND revision=? AND submitted IS NOT NULL`, r.PathValue("student"), r.PathValue("work"), body.Revision)
+		query := "UPDATE attempts SET revision=revision+1,submitted=NULL,correct=NULL,mark=NULL"
+		if r.Method == http.MethodDelete {
+			query = "DELETE FROM attempts"
+		}
+		res, err := s.db.Exec(query+" WHERE student=? AND work=? AND revision=? AND submitted IS NOT NULL", r.PathValue("student"), r.PathValue("work"), body.Revision)
 		if err != nil {
 			return nil, err
 		}
@@ -358,7 +403,9 @@ func (s *school) teacherRoutes(m *http.ServeMux) {
 			return nil, conflict("Результат изменился. Обновите журнал.")
 		}
 		return nil, nil
-	}))
+	})
+	m.HandleFunc("DELETE /api/teacher/works/{work}/results/{student}/mark", changeResult)
+	m.HandleFunc("POST /api/teacher/works/{work}/results/{student}/reopen", changeResult)
 }
 
 func (s *school) classroom(g int, _ *http.Request) (any, error) {

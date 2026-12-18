@@ -1,4 +1,4 @@
-import { picture, theory, taskView, bindSlider } from './materials.js'
+import { picture, theory, taskView, bindSlider, mathPreview } from './materials.js'
 import { $, $$, esc, icon, levels, gradeText, modal, request } from './ui.js'
 
 const keyFor = grade => 'test-draft-' + grade
@@ -84,6 +84,7 @@ function preview(doc){
     root.innerHTML=taskView(q,samples[i],i,samples.length,doc.note)
     if(q.range)bindSlider(root,q,samples[i],v=>samples[i]=v)
     const input=$('.answer',root)
+    mathPreview(input,q)
     if(input)input.oninput=()=>samples[i]=input.value
     $$('.choices input',root).forEach(el=>el.onchange=()=>samples[i]=q.options[+el.value])
     prev.disabled=i===0
@@ -97,11 +98,13 @@ function preview(doc){
   show()
   view.showModal()
 }
-function fields(q,i) {
-  return `<fieldset class="builder-question" data-index="${i}">
+function fields(q,i,mixed) {
+  return `<fieldset class="builder-question ${q.issue?'needs-fix':''}" data-index="${i}">
     <legend class="sr">Вопрос ${i+1}</legend>
+    ${q.issue?`<p class="issue">${esc(q.issue)}</p>`:''}
     <div class="line question-line">
       <h3>Вопрос ${i+1}</h3>
+      ${mixed?`<select data-field="level" aria-label="Сложность вопроса ${i+1}">${levelList(q.level,5)}</select>`:''}
       <div class="actions">
         <button type="button" class="round" data-move="-1" title="Выше" aria-label="Выше" ${i===0?'disabled':''}>${icon('back',16)}</button>
         <button type="button" class="round" data-move="1" title="Ниже" aria-label="Ниже">${icon('arrow',16)}</button>
@@ -109,7 +112,7 @@ function fields(q,i) {
       </div>
     </div>
     <div class="pair">
-      <label>Тип ответа<select data-field="kind">${option('choice','Выбор варианта',q.kind)}${option('number','Число',q.kind)}${option('text','Короткий текст',q.kind)}${option('slider','Ползунок',q.kind)}</select></label>
+      <label>Тип ответа<select data-field="kind">${option('choice','Выбор варианта',q.kind)}${option('number','Число',q.kind)}${option('math','Математическое выражение',q.kind)}${option('text','Короткий текст',q.kind)}${option('slider','Ползунок',q.kind)}</select></label>
       <label>Тема<input data-field="topic" value="${esc(q.topic)}" placeholder="Необязательно" maxlength="120"></label>
     </div>
     <label>Условие<textarea data-field="text" placeholder="Что нужно решить или выбрать?" rows="2" maxlength="4000" required>${esc(q.text)}</textarea></label>
@@ -128,6 +131,7 @@ function answerFields(q,i) {
     <label>Единица<input data-field="unit" maxlength="20" value="${esc(q.unit)}" placeholder="Например, кг"></label>
     <label>Погрешность ±<input data-field="tolerance" maxlength="24" inputmode="decimal" value="${esc(q.tolerance)}" placeholder="0"></label>
   </div>`
+  if(q.kind==='math')return `<label>Выражение<input data-field="short" maxlength="250" required value="${esc(q.short)}" placeholder="(x+2)^2, 3/4, sqrt(8)"></label><label>Единица измерения<input data-field="unit" maxlength="80" value="${esc(q.unit)}"></label>`
   if(q.kind==='text')return `<label>Правильный ответ<input data-field="short" value="${esc(q.short)}" maxlength="250" required placeholder="Слово или фраза"></label>
     <small>Регистр и лишние пробелы не учитываются.</small>`
   return `<p class="options-hint">Отметьте правильный вариант</p>
@@ -141,7 +145,7 @@ function answerFields(q,i) {
 
 function questionForServer(q,i,mode) {
   const invalid=msg=>{throw Object.assign(new Error('Вопрос '+(i+1)+'. '+msg),{index:i})}
-  const result={topic:q.topic.trim()||'Вопрос '+(i+1),level:mode,text:q.text.trim(),solution:q.solution.trim()}
+  const result={topic:q.topic.trim()||'Вопрос '+(i+1),level:mode===6?q.level:mode,text:q.text.trim(),solution:q.solution.trim()}
   if(!result.text)invalid('Укажите условие.')
   if(q.image){result.image=q.image;result.alt=q.alt?.trim()||''}
   if(q.kind==='choice'){
@@ -150,8 +154,9 @@ function questionForServer(q,i,mode) {
       invalid('Укажите разные непустые варианты.')
     result.answer=result.options[q.correct]
     if(!result.answer)invalid('Отметьте верный вариант.')
-  }else if(q.kind==='text'){
-    result.format='text'
+  }else if(q.kind==='text'||q.kind==='math'){
+    result.format=q.kind
+    if(q.kind==='math'&&q.unit.trim())result.unit=q.unit.trim()
     result.answer=q.short.trim()
     if(!result.answer)invalid('Укажите правильный ответ.')
   }else{
@@ -179,11 +184,29 @@ function questionForServer(q,i,mode) {
   return result
 }
 
-export function buildTest(grade,subjects,subject,onSave) {
+function fromAssignment(a){
+  return {...a,note:a.note||'',theory:(a.theory||[]).map(b=>({...b,alt:'',image:''})),
+    questions:a.questions.map(q=>{
+      const kind=q.options?.length?'choice':['text','math','slider'].includes(q.format)?q.format:'number'
+      const item={...newQuestion(kind,q.level),issue:q.issue,unit:q.unit||'',topic:q.topic||'',text:q.text||'',solution:q.solution||''}
+      if(kind==='choice'){item.options=[...q.options];item.correct=q.options.indexOf(q.answer)}
+      else if(kind==='text'||kind==='math')item.short=q.answer||''
+      else{
+        item.numeric=q.answer||''
+        item.unit=q.unit||''
+        item.tolerance=String(q.tolerance??'')
+        if(q.range)for(const k of ['min','max','step'])item[k]=String(q.range[k])
+      }
+      return item
+    })}
+}
+
+export function buildTest(grade,subjects,subject,onSave,generated) {
   const draft=loadDraft(grade)
-  const doc=draft||fresh(grade,subject)
+  if(generated&&draft&&!window.confirm('Заменить черновик редактора для этого класса тестом из чата?'))return
+  const doc=generated?fromAssignment(generated):draft||fresh(grade,subject)
   doc.theory??=[]
-  if(!levels[doc.mode])doc.mode=doc.questions[0]?.level||3
+  if(!levels[doc.mode]&&doc.mode!==6)doc.mode=doc.questions[0]?.level||3
   if(!subjects.some(s=>s.id===doc.subject))doc.subject=''
   const dlg=modal('Новый тест · '+gradeText(grade),`<form id="builder" autocomplete="off">
     <div class="editor-body">
@@ -192,7 +215,7 @@ export function buildTest(grade,subjects,subject,onSave) {
         <label>Предмет<select name="subject" required>
           ${option('','Выберите предмет',doc.subject)}
           ${subjects.map(s=>option(s.id,s.name,doc.subject)).join('')}</select></label>
-        <label>Сложность<select name="mode">${levelList(doc.mode,5)}</select></label>
+        <label>Сложность<select name="mode">${doc.mode===6?option(6,'Разная',6):''}${levelList(doc.mode,5)}</select></label>
       </div>
       <details ${doc.note?'open':''}><summary>Общее условие для всех вопросов</summary>
         <textarea name="note" rows="2" maxlength="1300" aria-label="Общее условие">${esc(doc.note)}</textarea>
@@ -238,8 +261,8 @@ export function buildTest(grade,subjects,subject,onSave) {
     $('#add-reading').disabled=doc.theory.length>=20
   }
   function redraw(index) {
-    if(index===undefined) questions.innerHTML=doc.questions.map((q,i)=>fields(q,i)).join('')
-    else questions.children[index].outerHTML=fields(doc.questions[index],index)
+    if(index===undefined) questions.innerHTML=doc.questions.map((q,i)=>fields(q,i,doc.mode===6)).join('')
+    else questions.children[index].outerHTML=fields(doc.questions[index],index,doc.mode===6)
     const cards=$$('.builder-question',questions)
     cards.forEach((card,i)=>{
       $('[data-move="1"]',card).disabled=i===cards.length-1
@@ -270,6 +293,7 @@ export function buildTest(grade,subjects,subject,onSave) {
     }else{
       const i=+card.dataset.index
       const q=doc.questions[i]
+      if(q.issue){delete q.issue;card.classList.remove('needs-fix');$('.issue',card)?.remove()}
       if('option'in key)q.options[+key.option]=input.value
       if('right'in key)q.correct=+key.right
       if(key.field)q[key.field]=key.field==='level'?+input.value:input.value
@@ -405,5 +429,6 @@ export function buildTest(grade,subjects,subject,onSave) {
   }
   redrawTheory()
   redraw()
+  if(generated)remember()
   form.elements.title.focus()
 }

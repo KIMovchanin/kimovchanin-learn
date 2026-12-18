@@ -198,6 +198,7 @@ button:not(:disabled):active { transform:scale(.975) }
 .work-meta small { display:block; color:#bbbcc6; font-size:15px; margin-top:11px }
 .start { border-radius:14px; padding:13px 18px; flex:none }
 .mark { color:var(--red); width:70px; overflow:visible; filter:drop-shadow(0 2px 8px #ff143d1a) }
+.mark.gold { color:#ffd05a; filter:drop-shadow(0 1px 7px #ffb31e38); transform:scale(1.12) }
 .report { text-align:center; max-width:625px; padding:46px 24px; margin:auto }
 .report .mark { width:124px; margin:0 auto 25px }
 .report h1 { font-size:clamp(36px,4.8vw,60px); margin-bottom:12px }
@@ -400,6 +401,9 @@ dialog p { color:#cbcbd4; margin:14px 0 24px }
 .study details[open] summary::after { content:'−' }
 .study p { padding:0 17px 18px; color:#d5d6dd; margin:0 }
 .study .illustration { margin:0 16px 16px }
+.katex-display { overflow-x:auto; overflow-y:hidden; padding:5px }
+.katex { white-space:normal; font-size:1.12em }
+.math-preview { display:block; min-height:32px; margin-top:10px; color:var(--lime); overflow-x:auto }
 .study p,.question-text { white-space:pre-wrap; tab-size:4 }
 .illustration { margin:20px 0 0; display:grid; gap:8px; max-width:100% }
 .illustration button { position:relative; width:100%; background:#0d0d11; border-radius:14px; overflow:hidden; cursor:zoom-in }

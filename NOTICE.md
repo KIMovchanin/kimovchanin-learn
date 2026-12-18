@@ -2390,3 +2390,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
+
+## KaTeX
+
+[KaTeX 0.19.1](https://github.com/KaTeX/KaTeX) and its bundled web fonts are distributed under the [MIT license](web/katex/LICENSE).

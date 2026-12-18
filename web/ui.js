@@ -33,17 +33,20 @@ export function logout() {
   request('logout','POST',{}).catch(()=>{})
   session=''
 }
-export async function request(path, method = 'GET', body) {
+export async function request(path, method = 'GET', body, signal) {
   const key=session
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 12000)
+  const generation=path==='teacher/ai/generate'
+  const timer = setTimeout(() => controller.abort(), generation?230000:path.startsWith('teacher/ai/')?18000:12000)
+  const cancel=()=>controller.abort()
+  signal?.addEventListener('abort',cancel,{once:true})
   try {
     const options = {method, signal: controller.signal, cache: 'no-store', headers:{}}
     if(key)options.headers.Authorization='Bearer '+key
     if (body !== undefined) {
       options.body = JSON.stringify(body)
       options.headers['Content-Type']='application/json'
-      options.keepalive = options.body.length < 18000
+      options.keepalive = !path.startsWith('teacher/ai/') && options.body.length < 18000
     }
     const response = await fetch('/api/' + path, options)
     if(response.status===401 && key && session===key && !path.endsWith('/login')) {
@@ -55,16 +58,21 @@ export async function request(path, method = 'GET', body) {
     if (!response.ok || data === null) {
       const error = new Error(data?.error || 'Сервер не принял запрос')
       error.status = response.status
+      error.diagnostic=data?.diagnostic
       throw error
     }
     return data
   } catch (error) {
     if (error.status) throw error
+    if(signal?.aborted) throw new Error('Запрос остановлен.')
+    if(generation) throw new Error('Нет ответа от сервера. Проверьте соединение или сократите запрос.')
     throw new Error('Нет связи с сервером. Проверьте Wi-Fi и повторите.')
-  } finally { clearTimeout(timer) }
+  } finally { clearTimeout(timer);signal?.removeEventListener('abort',cancel) }
 }
 
 const paths = {
+  adjust:'M3 6h8m4 0h6M3 12h2m4 0h12M3 18h12m4 0h2M11 4h4v4h-4zM5 10h4v4H5zM15 16h4v4h-4z',
+  chat:'M3 4h18v13H10l-5 4v-4H3zM7 9h10M7 13h6',
   arrow: 'M4 12h16m-6-6 6 6-6 6', back: 'M20 12H4m6-6-6 6 6 6',
   up: 'M6 18 18 6M6 6h12v12', close: 'M5 5l14 14M5 19 19 5',
   check: 'M4 12l5 5 11-11', exit:'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
@@ -108,19 +116,26 @@ const strokes = {
   5:'M57 5 Q42 10 23 10 L13 35 C31 24 60 24 44 51 Q26 80 6 61 L12 54'
 }
 let pencilIndex = 0
-export function pencil(mark) {
+export const markText = p => p?.plus ? '5+' : p?.mark || ''
+export function pencil(p) {
+  const mark=p.mark
   const id='pencil-'+(++pencilIndex)
-  return `<svg class="mark" role="img" aria-label="Оценка ${mark}" viewBox="0 0 72 86">
+  return `<svg class="mark${p.plus?' gold':''}" role="img" aria-label="Оценка ${markText(p)}" viewBox="0 0 ${p.plus?94:72} 86">
+    ${p.plus?`<linearGradient id="${id}-gold" x2=".38" y2="1">
+      <stop stop-color="#ffbe36"/><stop offset=".34" stop-color="#fff1a3"/>
+      <stop offset=".68" stop-color="#ffb82b"/><stop offset="1" stop-color="#ffe576"/>
+    </linearGradient>`:''}
     <filter id="${id}" x="-40%" y="-40%" width="180%" height="180%">
       <feTurbulence type="fractalNoise" baseFrequency=".7" numOctaves="3" result="grain"/>
       <feDisplacementMap in="SourceGraphic" in2="grain" scale="2.5" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
-    <g transform="translate(3 2) rotate(-7 34 40)" fill="none" stroke="currentColor" stroke-linecap="round">
+    <g transform="translate(3 2) rotate(-7 34 40)" fill="none" stroke="${p.plus?'url(#'+id+'-gold)':'currentColor'}" stroke-linecap="round">
       <g filter="url(#${id})" stroke-linejoin="bevel">
         <path d="${strokes[mark]}" stroke-width="4.5" opacity=".95"/>
         <path d="${strokes[mark]}" transform="translate(1.6 -1.6) rotate(2 30 30)" stroke-width="1.6"/>
         <path d="${strokes[mark]}" transform="translate(-1.6 1)" stroke-width="1.2" opacity=".75"/>
         <path d="M2 77 62 66 13 79 53 73" stroke-width="2.1"/>
+        ${p.plus?'<path d="M55 35 84 32 M73 19 68 48" stroke-width="4.6"/><path d="M56 32 83 34 M71 19 70 46" stroke-width="1.5"/>':''}
       </g><path d="${strokes[mark]}" stroke-width="2.2" opacity=".6"/>
     </g></svg>`
 }
